@@ -17,11 +17,18 @@ import json
 logger = logging.getLogger(__name__)
 
 _START_LOCK = threading.Lock()
-_ROUTER_SESSION = "router-8000"
 _LLAMA_HOME_DIR = Path("/app/llama-home") if Path("/app/llama-home").is_dir() else Path("/app/data/.odysseus-home")
-_LLAMA_BIN = _LLAMA_HOME_DIR / "bin" / "llama-server"
+_HOST_LLAMA_HOME = os.environ.get("LLAMA_HOME_HOST", "/mnt/P3/Programs/Linux/llama").rstrip("/")
 _PRESETS_FILE = _LLAMA_HOME_DIR / "llama-router-presets.ini"
-_ROUTER_URL = "http://127.0.0.1:8000/v1"
+_ROUTER_HOST = "host.docker.internal"
+_ROUTER_URL = f"http://{_ROUTER_HOST}:8000/v1"
+
+
+def _to_host_model_path(container_path: str) -> str:
+    """Translate container /app/.cache/huggingface/... to host LLAMA_HOME/models/... path."""
+    if container_path.startswith("/app/.cache/huggingface/"):
+        return f"{_HOST_LLAMA_HOME}/models/{container_path[len('/app/.cache/huggingface/'):]}"
+    return container_path
 
 
 def _scan_local_gguf_models() -> dict[str, str]:
@@ -120,8 +127,9 @@ def _find_mmproj_next_to(gguf_path: str) -> str:
 
 def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str]:
     f = fields if isinstance(fields, dict) else {}
+    host_gguf = _to_host_model_path(gguf_path)
     sec: dict[str, str] = {
-        "model": gguf_path,
+        "model": host_gguf,
         "n-gpu-layers": str(f.get("ngl") or f.get("llama_ngl") or "99").strip() or "99",
         "ctx-size": str(f.get("ctx") or "32768").strip() or "32768",
         "flash-attn": "on" if f.get("flash_attn", True) else "auto",
@@ -166,7 +174,7 @@ def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str
     if f.get("vision"):
         mmproj = _find_mmproj_next_to(gguf_path)
         if mmproj:
-            sec["mmproj"] = mmproj
+            sec["mmproj"] = _to_host_model_path(mmproj)
             sec["image-max-tokens"] = "1024"
     if f.get("llama_no_mmap"):
         sec["no-mmap"] = "true"
@@ -242,10 +250,10 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
         except OSError as exc:
             logger.warning("Failed to write %s: %s", _PRESETS_FILE, exc)
             return False, all_ids
-        if _port_open():
+        if _port_open(_ROUTER_HOST, 8000):
             def _reload():
                 try:
-                    req = urllib.request.Request("http://127.0.0.1:8000/models/reload", method="POST", data=b"")
+                    req = urllib.request.Request(f"http://{_ROUTER_HOST}:8000/models/reload", method="POST", data=b"")
                     urllib.request.urlopen(req, timeout=3).read()
                 except Exception:
                     pass
@@ -334,7 +342,7 @@ def sync_local_gguf_models(db) -> bool:
     ep = (
         db.query(ModelEndpoint)
         .filter(
-            ModelEndpoint.base_url == _ROUTER_URL,
+            ModelEndpoint.base_url.in_([_ROUTER_URL, "http://127.0.0.1:8000/v1"]),
             ModelEndpoint.cookbook_serve_session_id == None,
         )
         .first()
@@ -359,7 +367,8 @@ def sync_local_gguf_models(db) -> bool:
         db.commit()
         return True
 
-    if ep.cached_models != desired_json or ep.pinned_models != desired_json:
+    if ep.base_url != _ROUTER_URL or ep.cached_models != desired_json or ep.pinned_models != desired_json:
+        ep.base_url = _ROUTER_URL
         ep.cached_models = desired_json
         ep.pinned_models = desired_json
         ep.updated_at = _now()
@@ -377,10 +386,10 @@ def _is_local_router_url(base_url: str) -> bool:
         return False
     host = (parsed.hostname or "").lower()
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    return host in ("127.0.0.1", "localhost", "0.0.0.0") and port == 8000
+    return host in ("host.docker.internal", "127.0.0.1", "localhost", "0.0.0.0") and port == 8000
 
 
-def _port_open(host: str = "127.0.0.1", port: int = 8000, timeout: float = 0.25) -> bool:
+def _port_open(host: str = _ROUTER_HOST, port: int = 8000, timeout: float = 0.25) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -391,7 +400,7 @@ def _port_open(host: str = "127.0.0.1", port: int = 8000, timeout: float = 0.25)
 def _health_ok(timeout: float = 1.0) -> bool:
     for path in ("/health", "/v1/models"):
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:8000{path}", timeout=timeout) as resp:
+            with urllib.request.urlopen(f"http://{_ROUTER_HOST}:8000{path}", timeout=timeout) as resp:
                 if resp.status < 500:
                     return True
         except Exception:
@@ -399,65 +408,34 @@ def _health_ok(timeout: float = 1.0) -> bool:
     return False
 
 
-def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, timeout: float = 60.0) -> bool:
-    """Start llama-server in router mode on :8000 if `base_url` targets it and it is not running."""
+def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, timeout: float = 10.0) -> bool:
+    """Check that the host llama-server router on :8000 is reachable (runs natively on host)."""
     if not _is_local_router_url(base_url):
         return False
-    if not _LLAMA_BIN.is_file() or not _PRESETS_FILE.is_file():
-        return False
-
-    if not _port_open():
-        with _START_LOCK:
-            if not _port_open():
-                cmd = (
-                    f"HOME={str(_LLAMA_HOME_DIR)} HF_HOME=/app/.cache/huggingface "
-                    f"LD_LIBRARY_PATH={str(_LLAMA_HOME_DIR)}/llama.cpp/build/bin:${{LD_LIBRARY_PATH:-}} "
-                    f"CUDA_VISIBLE_DEVICES=0,1 {str(_LLAMA_BIN)} "
-                    f"--models-preset {str(_PRESETS_FILE)} "
-                    "--models-max 1 --host 0.0.0.0 --port 8000"
-                )
-                try:
-                    has_sess = subprocess.run(
-                        ["tmux", "has-session", "-t", _ROUTER_SESSION],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=3,
-                    )
-                    if has_sess.returncode != 0:
-                        logger.info("Auto-starting llama-server router on :8000")
-                        subprocess.run(
-                            ["tmux", "new-session", "-d", "-s", _ROUTER_SESSION, "bash", "-lc", cmd],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            timeout=5,
-                        )
-                except Exception as exc:
-                    logger.warning("Failed to auto-start llama-server router: %s", exc)
-                    return False
-
-    if not wait_ready:
+    if _port_open(_ROUTER_HOST, 8000):
         return True
-
+    if not wait_ready:
+        return False
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if _health_ok(timeout=1.0):
             return True
         time.sleep(0.5)
-    return _port_open()
+    return _port_open(_ROUTER_HOST, 8000)
 
 
 def unload_llama_router_model(base_url: str, model: str) -> None:
-    """Unload `model` from the local llama-server router immediately after a response completes."""
+    """Unload `model` from the host llama-server router immediately after a response completes."""
     if not model or not _is_local_router_url(base_url):
         return
-    if not _port_open():
+    if not _port_open(_ROUTER_HOST, 8000):
         return
 
     def _do_unload():
         try:
             body = json.dumps({"model": model}).encode("utf-8")
             req = urllib.request.Request(
-                "http://127.0.0.1:8000/models/unload",
+                f"http://{_ROUTER_HOST}:8000/models/unload",
                 method="POST",
                 data=body,
                 headers={"Content-Type": "application/json"},
