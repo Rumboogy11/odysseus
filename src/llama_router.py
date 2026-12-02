@@ -131,9 +131,7 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
     presets = state.get("presets") or []
 
     desired_sections: dict[str, dict[str, str]] = {}
-    for repo_id, gguf_path in gguf_models.items():
-        fields = by_repo.get(repo_id) if isinstance(by_repo.get(repo_id), dict) else None
-        desired_sections[repo_id] = _fields_to_ini_section(gguf_path, fields)
+    repos_with_presets: set[str] = set()
 
     for p in presets:
         if not isinstance(p, dict):
@@ -146,10 +144,17 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
         repo_id = str(p.get("model") or "").strip()
         if repo_id not in gguf_models:
             continue
+        repos_with_presets.add(repo_id)
         label = str(p.get("label") or "").strip()
         name = str(p.get("name") or "").strip()
         preset_id = f"{repo_id}:{label}" if label else (name or repo_id)
         desired_sections[preset_id] = _fields_to_ini_section(gguf_models[repo_id], fields)
+
+    for repo_id, gguf_path in gguf_models.items():
+        if repo_id in repos_with_presets:
+            continue
+        fields = by_repo.get(repo_id) if isinstance(by_repo.get(repo_id), dict) else None
+        desired_sections[repo_id] = _fields_to_ini_section(gguf_path, fields)
 
     all_ids = sorted(desired_sections.keys())
     if not _PRESETS_FILE.parent.is_dir():
