@@ -18,6 +18,11 @@ transformers
 # "local" STT provider. Runs on CPU out of the box (CTranslate2 backend, no
 # torch needed). Install if you want to dictate/transcribe with the mic
 # without sending audio to an external endpoint.
+faster-whisper
+# faster-whisper <=1.2.1 calls av.open(metadata_errors=...), removed in PyAV 19.
+# Exact pin per the 30-day release-age policy (#485); 18.1.1 is too new.
+# Drop once faster-whisper ships a PyAV 19 compatible release.
+av==18.1.0
 
 # Office document processing - markitdown for .docx/.pptx/.xlsx → Markdown, PyMuPDF for advanced PDF ops
 # Enables the office_docs and pymupdf cookbook dependencies
