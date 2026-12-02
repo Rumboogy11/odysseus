@@ -406,9 +406,9 @@ def unload_llama_router_model(base_url: str, model: str) -> None:
                 data=body,
                 headers={"Content-Type": "application/json"},
             )
-            urllib.request.urlopen(req, timeout=5).read()
+            urllib.request.urlopen(req, timeout=30).read()
             logger.info("Unloaded llama-server router model: %s", model)
         except Exception as exc:
-            logger.debug("llama-server router unload skipped/failed for %s: %s", model, exc)
+            logger.warning("llama-server router unload failed for %s: %s", model, exc)
 
     threading.Thread(target=_do_unload, daemon=True).start()
