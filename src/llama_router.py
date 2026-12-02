@@ -388,6 +388,7 @@ def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, time
         with _START_LOCK:
             if not _port_open():
                 cmd = (
+                    f"HOME=/app/data/.odysseus-home HF_HOME=/app/.cache/huggingface "
                     f"CUDA_VISIBLE_DEVICES=0,1 {str(_LLAMA_BIN)} "
                     f"--models-preset {str(_PRESETS_FILE)} "
                     "--models-max 1 --host 0.0.0.0 --port 8000"
@@ -406,7 +407,6 @@ def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, time
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
                             timeout=5,
-                            env={**os.environ, "HOME": "/app/data/.odysseus-home"},
                         )
                 except Exception as exc:
                     logger.warning("Failed to auto-start llama-server router: %s", exc)
