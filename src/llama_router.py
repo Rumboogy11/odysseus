@@ -90,6 +90,18 @@ def _load_cookbook_state() -> dict:
     return {}
 
 
+def _find_mmproj_next_to(gguf_path: str) -> str:
+    snap_dir = os.path.dirname(gguf_path)
+    if not snap_dir or not os.path.isdir(snap_dir):
+        return ""
+    for r, _, fns in os.walk(snap_dir):
+        for fn in sorted(fns):
+            low = fn.lower()
+            if low.endswith(".gguf") and not fn.startswith("._") and "mmproj" in low:
+                return os.path.join(r, fn)
+    return ""
+
+
 def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str]:
     f = fields if isinstance(fields, dict) else {}
     sec: dict[str, str] = {
@@ -102,6 +114,12 @@ def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str
     if kv:
         sec["cache-type-k"] = kv
         sec["cache-type-v"] = kv
+    ncm = str(f.get("n_cpu_moe") or "").strip()
+    if ncm.isdigit() and int(ncm) > 0:
+        sec["n-cpu-moe"] = ncm
+    fit = str(f.get("llama_fit") or "").strip()
+    if fit in ("on", "off"):
+        sec["fit"] = fit
     split_mode = str(f.get("llama_split_mode") or "").strip()
     if split_mode in ("none", "layer", "row", "tensor"):
         sec["split-mode"] = split_mode
@@ -114,6 +132,21 @@ def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str
     parallel = str(f.get("llama_parallel") or "").strip()
     if parallel.isdigit():
         sec["parallel"] = parallel
+    batch = str(f.get("llama_batch_size") or "").strip()
+    if batch.isdigit():
+        sec["batch-size"] = batch
+    ubatch = str(f.get("llama_ubatch_size") or "").strip()
+    if ubatch.isdigit():
+        sec["ubatch-size"] = ubatch
+    if f.get("llama_speculative_mtp"):
+        sec["spec-type"] = "draft-mtp"
+        spec_n = str(f.get("llama_spec_tokens") or "3").strip()
+        sec["spec-draft-n-max"] = spec_n if spec_n.isdigit() else "3"
+    if f.get("vision"):
+        mmproj = _find_mmproj_next_to(gguf_path)
+        if mmproj:
+            sec["mmproj"] = mmproj
+            sec["image-max-tokens"] = "1024"
     if f.get("llama_no_mmap"):
         sec["no-mmap"] = "true"
     if f.get("llama_no_warmup"):
