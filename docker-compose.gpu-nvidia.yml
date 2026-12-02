@@ -32,9 +32,10 @@ services:
       # Cookbook remote-server SSH identity. Odysseus can generate a key here;
       # add the shown public key to each remote server's authorized_keys.
       - ${APP_DATA_DIR:-./data}/ssh:/app/.ssh:z
-      # Cookbook local model cache. Inside Docker, "Local" means the Odysseus
-      # container, so persist its HuggingFace cache under ./data/huggingface.
-      - ${APP_DATA_DIR:-./data}/huggingface:/app/.cache/huggingface:z
+      # Cookbook local model cache & llama.cpp home. Stored outside ./data so
+      # models, llama.cpp, llama-server, and router presets live in LLAMA_HOME.
+      - ${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}/models:/app/.cache/huggingface:z
+      - ${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}:/app/llama-home:z
       # Cookbook-installed Python CLIs/packages (vLLM, llama-cpp-python, etc.)
       # land under /app/.local for the odysseus user. Persist them so a
       # container recreate does not silently remove installed serve engines.
@@ -127,6 +128,10 @@ services:
         condition: service_healthy
       chromadb:
         condition: service_started
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+      - systempaths=unconfined
     restart: unless-stopped
     # NVIDIA overlay (from docker/gpu.nvidia.yml).
     deploy:

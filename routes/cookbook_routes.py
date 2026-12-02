@@ -1833,7 +1833,9 @@ def setup_cookbook_routes() -> APIRouter:
                 # ~/.cache work without Permission denied.
                 runner_lines.append('if [ ! -w "$HOME" ] || ! mkdir -p "$HOME/bin" 2>/dev/null; then')
                 runner_lines.append('  [ -z "${HF_HOME:-}" ] && [ -d "$HOME/.cache/huggingface" ] && export HF_HOME="$HOME/.cache/huggingface"')
-                runner_lines.append('  if [ -d "/app/data" ] && [ -w "/app/data" ]; then')
+                runner_lines.append('  if [ -d "/app/llama-home" ] && [ -w "/app/llama-home" ]; then')
+                runner_lines.append('    _odysseus_llama_home="/app/llama-home"')
+                runner_lines.append('  elif [ -d "/app/data" ] && [ -w "/app/data" ]; then')
                 runner_lines.append('    _odysseus_llama_home="/app/data/.odysseus-home"')
                 runner_lines.append('  else')
                 runner_lines.append('    _odysseus_llama_home="${XDG_DATA_HOME:-/tmp}/odysseus-home"')

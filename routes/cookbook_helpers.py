@@ -1246,7 +1246,8 @@ def _llama_cpp_rebuild_cmd(update_source: bool = False) -> str:
         )
     return (
         'if [ ! -w "$HOME" ] || ! mkdir -p "$HOME/bin" 2>/dev/null; then '
-        'if [ -d "/app/data" ] && [ -w "/app/data" ]; then _odysseus_llama_home="/app/data/.odysseus-home"; '
+        'if [ -d "/app/llama-home" ] && [ -w "/app/llama-home" ]; then _odysseus_llama_home="/app/llama-home"; '
+        'elif [ -d "/app/data" ] && [ -w "/app/data" ]; then _odysseus_llama_home="/app/data/.odysseus-home"; '
         'else _odysseus_llama_home="${XDG_DATA_HOME:-/tmp}/odysseus-home"; fi; '
         'mkdir -p "$_odysseus_llama_home/bin" 2>/dev/null || true; '
         'export HOME="$_odysseus_llama_home"; fi && '

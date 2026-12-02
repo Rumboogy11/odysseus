@@ -67,7 +67,8 @@ else
   printf '\nAPP_PORT=%s\n' "$TARGET_PORT" >> .env
 fi
 
-mkdir -p data/huggingface data/local data/ssh data/hwfit logs
+LLAMA_HOME_DIR="${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}"
+mkdir -p "${LLAMA_HOME_DIR}/models/hub" "${LLAMA_HOME_DIR}/bin" data/local data/ssh data/hwfit logs
 
 INSTALL_OPT_VAL="true"
 if [ "$NO_OPTIONAL" = "true" ]; then

@@ -18,8 +18,9 @@ logger = logging.getLogger(__name__)
 
 _START_LOCK = threading.Lock()
 _ROUTER_SESSION = "router-8000"
-_LLAMA_BIN = Path("/app/data/.odysseus-home/bin/llama-server")
-_PRESETS_FILE = Path("/app/data/.odysseus-home/llama-router-presets.ini")
+_LLAMA_HOME_DIR = Path("/app/llama-home") if Path("/app/llama-home").is_dir() else Path("/app/data/.odysseus-home")
+_LLAMA_BIN = _LLAMA_HOME_DIR / "bin" / "llama-server"
+_PRESETS_FILE = _LLAMA_HOME_DIR / "llama-router-presets.ini"
 _ROUTER_URL = "http://127.0.0.1:8000/v1"
 
 
@@ -409,7 +410,7 @@ def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, time
         with _START_LOCK:
             if not _port_open():
                 cmd = (
-                    f"HOME=/app/data/.odysseus-home HF_HOME=/app/.cache/huggingface "
+                    f"HOME={str(_LLAMA_HOME_DIR)} HF_HOME=/app/.cache/huggingface "
                     f"CUDA_VISIBLE_DEVICES=0,1 {str(_LLAMA_BIN)} "
                     f"--models-preset {str(_PRESETS_FILE)} "
                     "--models-max 1 --host 0.0.0.0 --port 8000"
