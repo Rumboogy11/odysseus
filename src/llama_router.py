@@ -147,7 +147,7 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
         repos_with_presets.add(repo_id)
         label = str(p.get("label") or "").strip()
         name = str(p.get("name") or "").strip()
-        preset_id = f"{repo_id}:{label}" if label else (name or repo_id)
+        preset_id = f"{repo_id}@{label}" if label else (name or repo_id)
         desired_sections[preset_id] = _fields_to_ini_section(gguf_models[repo_id], fields)
 
     for repo_id, gguf_path in gguf_models.items():
