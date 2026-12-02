@@ -90,6 +90,21 @@ def _load_cookbook_state() -> dict:
     return {}
 
 
+def _resolve_preset_gguf(default_gguf: str, fields: dict) -> str:
+    rel = str(fields.get("gguf_file") or "").strip()
+    if not rel:
+        return default_gguf
+    # default_gguf is .../<repo>/snapshots/<sha>/...; resolve relative to snapshots/
+    parts = Path(default_gguf).parts
+    if "snapshots" in parts:
+        idx = parts.index("snapshots")
+        snap_root = Path(*parts[: idx + 1])
+        cand = snap_root / rel
+        if cand.is_file():
+            return str(cand)
+    return default_gguf
+
+
 def _find_mmproj_next_to(gguf_path: str) -> str:
     snap_dir = os.path.dirname(gguf_path)
     if not snap_dir or not os.path.isdir(snap_dir):
@@ -120,6 +135,11 @@ def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str
     fit = str(f.get("llama_fit") or "").strip()
     if fit in ("on", "off"):
         sec["fit"] = fit
+    gpus_raw = str(f.get("gpus") or f.get("gpu_id") or "").strip()
+    if gpus_raw:
+        gpu_devs = [f"CUDA{g.strip()}" for g in gpus_raw.split(",") if g.strip().isdigit()]
+        if gpu_devs:
+            sec["device"] = ",".join(gpu_devs)
     split_mode = str(f.get("llama_split_mode") or "").strip()
     if split_mode in ("none", "layer", "row", "tensor"):
         sec["split-mode"] = split_mode
@@ -181,7 +201,8 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
         label = str(p.get("label") or "").strip()
         name = str(p.get("name") or "").strip()
         preset_id = f"{repo_id}@{label}" if label else (name or repo_id)
-        desired_sections[preset_id] = _fields_to_ini_section(gguf_models[repo_id], fields)
+        preset_gguf = _resolve_preset_gguf(gguf_models[repo_id], fields)
+        desired_sections[preset_id] = _fields_to_ini_section(preset_gguf, fields)
 
     for repo_id, gguf_path in gguf_models.items():
         if repo_id in repos_with_presets:
