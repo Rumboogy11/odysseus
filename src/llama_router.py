@@ -21,7 +21,8 @@ _LLAMA_HOME_DIR = Path("/app/llama-home") if Path("/app/llama-home").is_dir() el
 _HOST_LLAMA_HOME = os.environ.get("LLAMA_HOME_HOST", "/mnt/P3/Programs/Linux/llama").rstrip("/")
 _PRESETS_FILE = _LLAMA_HOME_DIR / "llama-router-presets.ini"
 _ROUTER_HOST = "host.docker.internal"
-_ROUTER_URL = f"http://{_ROUTER_HOST}:8000/v1"
+_ROUTER_URL = "http://127.0.0.1:8000/v1"
+_BRIDGE_STARTED = False
 
 
 def _to_host_model_path(container_path: str) -> str:
@@ -324,6 +325,53 @@ def get_llama_router_ctx_size(endpoint_url: str, model: str) -> int | None:
     return None
 
 
+def _ensure_loopback_bridge() -> None:
+    """Forward container 127.0.0.1:8000 -> host.docker.internal:8000 when running in bridge mode."""
+    global _BRIDGE_STARTED
+    if _BRIDGE_STARTED or _port_open("127.0.0.1", 8000, timeout=0.1):
+        return
+    if not _port_open(_ROUTER_HOST, 8000, timeout=0.25):
+        return
+    with _START_LOCK:
+        if _BRIDGE_STARTED or _port_open("127.0.0.1", 8000, timeout=0.1):
+            return
+        try:
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 8000))
+            srv.listen(64)
+        except OSError:
+            return
+        _BRIDGE_STARTED = True
+
+        def _pipe(src: socket.socket, dst: socket.socket) -> None:
+            try:
+                while True:
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except OSError:
+                pass
+            finally:
+                try:
+                    dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+        def _accept_loop() -> None:
+            while True:
+                try:
+                    client, _ = srv.accept()
+                    remote = socket.create_connection((_ROUTER_HOST, 8000), timeout=5.0)
+                    threading.Thread(target=_pipe, args=(client, remote), daemon=True).start()
+                    threading.Thread(target=_pipe, args=(remote, client), daemon=True).start()
+                except OSError:
+                    break
+
+        threading.Thread(target=_accept_loop, daemon=True).start()
+
+
 def sync_local_gguf_models(db) -> bool:
     """Sync downloaded local GGUF models into the persistent :8000 endpoint and router INI.
 
@@ -334,6 +382,7 @@ def sync_local_gguf_models(db) -> bool:
     _now = lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     import uuid
 
+    _ensure_loopback_bridge()
     gguf_models = _scan_local_gguf_models()
     _, desired = _sync_router_presets(gguf_models)
 
@@ -342,7 +391,7 @@ def sync_local_gguf_models(db) -> bool:
     ep = (
         db.query(ModelEndpoint)
         .filter(
-            ModelEndpoint.base_url.in_([_ROUTER_URL, "http://127.0.0.1:8000/v1"]),
+            ModelEndpoint.base_url.in_([_ROUTER_URL, "http://host.docker.internal:8000/v1"]),
             ModelEndpoint.cookbook_serve_session_id == None,
         )
         .first()
@@ -412,6 +461,7 @@ def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, time
     """Check that the host llama-server router on :8000 is reachable (runs natively on host)."""
     if not _is_local_router_url(base_url):
         return False
+    _ensure_loopback_bridge()
     if _port_open(_ROUTER_HOST, 8000):
         return True
     if not wait_ready:
