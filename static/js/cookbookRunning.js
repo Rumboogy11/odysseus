@@ -433,7 +433,7 @@ const SERVE_STATE_KEY = 'cookbook-serve-state';
 const SERVE_FAVORITES_KEY = 'cookbook-serve-favorite-models';
 
 // Polling / timeout intervals
-const TASK_POLL_INTERVAL_MS = 3000;       // delay between reconnect-loop iterations
+const TASK_POLL_INTERVAL_MS = 750;        // delay between reconnect-loop iterations
 const BG_MONITOR_INTERVAL_MS = 10000;     // background task status poll
 const STALE_PROGRESS_MS = 5 * 60 * 1000;  // download with no progress this long = stale
 const STARTUP_STALE_PROGRESS_MS = 45 * 1000; // 0%-forever startup stall: retry much sooner
@@ -3060,18 +3060,6 @@ export function _renderRunningTab() {
     const targetBody = document.getElementById(serverBodyId);
     if (targetBody) targetBody.appendChild(el);
     else group.appendChild(el);
-
-    // Auto-attach the tmux output stream for any task whose underlying
-    // session could still be alive — not just 'running'. Scheduler-
-    // launched serves transition to 'ready' as soon as /v1/models
-    // responds; without this, the user opens the Running tab and sees
-    // only the placeholder ("Launched by scheduled task …") because
-    // _reconnectTask never fires for status 'ready'/'loading'/'warming'.
-    const _wrapForStream = el.querySelector('.cookbook-output-wrap');
-    const _streamExpanded = _wrapForStream && !_wrapForStream.classList.contains('cookbook-task-collapsed');
-    if (_isRunningTabVisible() && _streamExpanded && task.sessionId && ['serve', 'download'].includes(task.type || '')) {
-      _reconnectTask(el, task);
-    }
   }
 
   if (tasks.some(t => t.status === 'running')) _startWaveSync();
@@ -3088,6 +3076,19 @@ export function _renderRunningTab() {
       const wrap = body.querySelector(`.cookbook-task[data-task-id="${id}"] .cookbook-output-wrap`);
       if (wrap) wrap.classList.remove('cookbook-task-collapsed');
     });
+  }
+
+  // Auto-attach the tmux output stream after expansion state is restored.
+  if (_isRunningTabVisible()) {
+    for (const task of tasks) {
+      if (!task.sessionId || !['serve', 'download'].includes(task.type || '')) continue;
+      const el = body.querySelector(`.cookbook-task[data-task-id="${CSS.escape(task.sessionId)}"]`);
+      if (!el) continue;
+      const wrap = el.querySelector('.cookbook-output-wrap');
+      if (wrap && !wrap.classList.contains('cookbook-task-collapsed')) {
+        _reconnectTask(el, task);
+      }
+    }
   }
   _collapsedSectionIds.forEach((sid) => {
     const sb = document.getElementById(sid);
@@ -4235,6 +4236,7 @@ async function _pollBackgroundStatus() {
       const statusById = new Map(tasks.map(t => [t.session_id, t]));
       const localTasks = _loadTasks();
       let changed = false;
+      let needsRender = false;
       const completedDeps = [];
       const localIds = new Set(localTasks.map(t => t.sessionId).filter(Boolean));
       for (const live of tasks) {
@@ -4263,6 +4265,7 @@ async function _pollBackgroundStatus() {
         }));
         localIds.add(sid);
         changed = true;
+        needsRender = true;
       }
       for (const task of localTasks) {
         const live = statusById.get(task.sessionId);
@@ -4328,11 +4331,20 @@ async function _pollBackgroundStatus() {
         if (Object.keys(updates).length) {
           Object.assign(task, updates);
           changed = true;
+          const nonOutputKeys = Object.keys(updates).filter(k => k !== 'output');
+          if (nonOutputKeys.length > 0 || !_isRunningTabVisible()) {
+            needsRender = true;
+          } else {
+            const liveEl = document.querySelector(`.cookbook-task[data-task-id="${CSS.escape(task.sessionId)}"]`);
+            if (!liveEl?._abort || liveEl._abort.signal?.aborted) {
+              needsRender = true;
+            }
+          }
         }
       }
       if (changed) {
         _saveTasks(localTasks);
-        _renderRunningTab();
+        if (needsRender) _renderRunningTab();
         for (const task of localTasks) {
           if (!task._backendDiagnosis) continue;
           const el = document.querySelector(`[data-session-id="${CSS.escape(task.sessionId)}"]`);
