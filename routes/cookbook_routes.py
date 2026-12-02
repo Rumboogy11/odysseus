@@ -1842,6 +1842,7 @@ def setup_cookbook_routes() -> APIRouter:
                 runner_lines.append('  fi')
                 runner_lines.append('  mkdir -p "$_odysseus_llama_home/bin" "$_odysseus_llama_home/.config" "$_odysseus_llama_home/.cache" 2>/dev/null || true')
                 runner_lines.append('  export HOME="$_odysseus_llama_home"')
+                runner_lines.append('  export LD_LIBRARY_PATH="$_odysseus_llama_home/llama.cpp/build/bin:${LD_LIBRARY_PATH:-}"')
                 runner_lines.append('fi')
                 # Include the Homebrew bin dirs so a brew-installed llama-server /
                 # ollama is found (otherwise macOS falls back to a slow source build).

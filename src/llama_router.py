@@ -411,6 +411,7 @@ def ensure_llama_router_running(base_url: str, *, wait_ready: bool = False, time
             if not _port_open():
                 cmd = (
                     f"HOME={str(_LLAMA_HOME_DIR)} HF_HOME=/app/.cache/huggingface "
+                    f"LD_LIBRARY_PATH={str(_LLAMA_HOME_DIR)}/llama.cpp/build/bin:${{LD_LIBRARY_PATH:-}} "
                     f"CUDA_VISIBLE_DEVICES=0,1 {str(_LLAMA_BIN)} "
                     f"--models-preset {str(_PRESETS_FILE)} "
                     "--models-max 1 --host 0.0.0.0 --port 8000"
