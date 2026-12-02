@@ -273,7 +273,14 @@ def _configured_context_window(endpoint_url: str, model: str) -> Optional[int]:
     Imported lazily: this module sits below ``src.model_customization``.
     """
     from src.model_customization import context_window_override
-    return context_window_override(endpoint_url, model)
+    override = context_window_override(endpoint_url, model)
+    if override:
+        return override
+    try:
+        from src.llama_router import get_llama_router_ctx_size
+        return get_llama_router_ctx_size(endpoint_url, model)
+    except Exception:
+        return None
 
 
 def get_context_length(endpoint_url: str, model: str) -> int:

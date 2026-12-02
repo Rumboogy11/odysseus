@@ -134,6 +134,69 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> bool:
     return changed
 
 
+def _cookbook_state_ctx(model: str) -> int | None:
+    """Read the saved llama.cpp `ctx` for `model` from cookbook_state.json if present."""
+    if not model:
+        return None
+    state_paths = [
+        Path("/app/data/cookbook_state.json"),
+        Path("data/cookbook_state.json"),
+    ]
+    for sp in state_paths:
+        if not sp.is_file():
+            continue
+        try:
+            data = json.loads(sp.read_text(encoding="utf-8"))
+            by_repo = (data.get("serveState") or {}).get("_byRepo") or {}
+            entry = by_repo.get(model)
+            if not isinstance(entry, dict):
+                short = model.split("/")[-1]
+                for k, v in by_repo.items():
+                    if k.split("/")[-1] == short and isinstance(v, dict):
+                        entry = v
+                        break
+            if isinstance(entry, dict) and (entry.get("backend") in (None, "", "llamacpp")):
+                raw = entry.get("ctx")
+                if raw is not None and str(raw).strip().isdigit():
+                    val = int(str(raw).strip())
+                    if val > 0:
+                        return val
+        except Exception:
+            continue
+    return None
+
+
+def get_llama_router_ctx_size(endpoint_url: str, model: str) -> int | None:
+    """Return the ctx-size configured for `model` in llama-router-presets.ini or cookbook_state.json."""
+    if not model:
+        return None
+    if _is_local_router_url(endpoint_url) and _PRESETS_FILE.is_file():
+        try:
+            cfg = configparser.ConfigParser()
+            cfg.optionxform = str
+            cfg.read(str(_PRESETS_FILE), encoding="utf-8")
+            section = model if model in cfg else None
+            if section is None:
+                short = model.split("/")[-1]
+                for s in cfg.sections():
+                    if s != "*" and s.split("/")[-1] == short:
+                        section = s
+                        break
+            if section and "ctx-size" in cfg[section]:
+                val = int(str(cfg[section]["ctx-size"]).strip())
+                if val > 0:
+                    return val
+            if "*" in cfg and "ctx-size" in cfg["*"]:
+                val = int(str(cfg["*"]["ctx-size"]).strip())
+                if val > 0:
+                    return val
+        except Exception:
+            pass
+    if _is_local_router_url(endpoint_url):
+        return _cookbook_state_ctx(model)
+    return None
+
+
 def sync_local_gguf_models(db) -> bool:
     """Sync downloaded local GGUF models into the persistent :8000 endpoint and router INI.
 

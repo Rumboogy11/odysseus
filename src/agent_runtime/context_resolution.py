@@ -488,6 +488,16 @@ async def resolve_effective_context(
         observations.append(ContextObservation(
             ContextEvidence.OPERATOR_DECLARED, declared, "client_runtime_context",
         ))
+    else:
+        try:
+            from src.llama_router import get_llama_router_ctx_size
+            router_ctx = get_llama_router_ctx_size(endpoint_url or "", model or "")
+            if router_ctx:
+                observations.append(ContextObservation(
+                    ContextEvidence.OPERATOR_DECLARED, router_ctx, "llama_server_config",
+                ))
+        except Exception:
+            pass
     known = _lookup_known(model or "")
     if known:
         observations.append(ContextObservation(ContextEvidence.KNOWN_TABLE, int(known), "known_table"))
