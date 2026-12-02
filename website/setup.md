@@ -278,7 +278,27 @@ RENDER_GID=989
 
 For NVIDIA/AMD GPU support, also read the comments in the selected overlay file: docker/gpu.nvidia.yml or docker/gpu.amd.yml.
 
-**Stack-management UIs (Portainer, Coolify, Dockhand, etc.).** These tools
+### Quick Install & Rebuild Scripts
+
+For a fresh Docker install on a new Linux machine, run:
+
+```bash
+./install.sh          # auto-detects NVIDIA GPU (uses docker-compose.gpu-nvidia.yml) or CPU
+./install.sh --nvidia # force NVIDIA GPU + CUDA 13.1 build
+./install.sh --cpu    # force CPU-only docker-compose.yml
+```
+
+This creates `.env` from `.env.example` (setting `APP_PORT=7000`), prepares `data/` and `logs/`, builds the image, and starts the stack.
+
+For routine rebuilds after pulling or editing code:
+
+```bash
+./build.sh            # rebuild and restart odysseus (uses docker-compose.gpu-nvidia.yml)
+./build.sh --no-cache # clean Docker build without layer cache
+./build.sh --all      # rebuild and restart all services
+```
+
+### Stack-management UIs (Portainer, Coolify, Dockhand, etc.) These tools
 often accept only a single Compose file and do not reliably honor `COMPOSE_FILE`
 or multiple `-f` overlays. CLI users should keep using the `COMPOSE_FILE`
 overlay workflow above. For stack UIs, point the stack at one of the standalone
@@ -299,13 +319,14 @@ docker compose exec odysseus nvidia-smi -L   # NVIDIA
 docker compose exec odysseus sh -lc 'test -e /dev/kfd && test -d /dev/dri && ls -l /dev/kfd /dev/dri/renderD*'  # AMD
 ```
 
-> **GPU passthrough ≠ llama.cpp CUDA.** `nvidia-smi` passing inside the
-> container confirms Docker GPU access, but llama.cpp also needs `cudart` and
-> the CUDA Toolkit at runtime. If Cookbook logs show `Unable to find cudart
-> library`, `Could NOT find CUDAToolkit`, `CUDA Toolkit not found`, or
-> tensors/layers assigned to CPU, that is a Cookbook/llama.cpp build issue —
-> not a Docker passthrough failure. Reinstall the serve engine via
-> **Cookbook → Dependencies** to get a CUDA-enabled build.
+> **GPU passthrough & CUDA builds.** `docker-compose.gpu-nvidia.yml` and
+> `docker/gpu.nvidia.yml` pass `INSTALL_CUDA=true` at Docker build time to
+> install CUDA 13.1 (`cuda-nvcc-13-1`, `cuda-cudart-dev-13-1`, `libcublas-dev-13-1`,
+> `cuda-nvml-dev-13-1`) and `libvulkan-dev`/`glslc`/`spirv-headers`, so Cookbook
+> can compile `llama-server` with `-DGGML_CUDA=ON` on first launch. The compiled
+> binary and source checkout are persisted under `data/.odysseus-home/`.
+> If you are using a prebuilt GHCR image without rebuilding locally, `llama.cpp`
+> will fall back to CPU unless CUDA toolkit packages are present.
 >
 > The same split applies to AMD/ROCm: seeing `/dev/kfd` and `/dev/dri` inside
 > the container confirms device passthrough, not ROCm userspace or a

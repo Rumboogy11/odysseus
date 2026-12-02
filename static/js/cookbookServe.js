@@ -1811,6 +1811,7 @@ function _rerenderCachedModels() {
       panelHtml += `<label class="hwfit-sf-cb cookbook-llama-gpu-only"><input type="checkbox" class="hwfit-sf" data-field="vision"${sv('vision',false)?' checked':''} /> Vision${_h('Serve with the vision encoder so the model can read images. Auto-finds an mmproj-*.gguf next to the model. Adds ~1 GB VRAM.')}</label>`;
       panelHtml += `<label class="hwfit-sf-cb"><input type="checkbox" class="hwfit-sf" data-field="llama_no_mmap"${sv('llama_no_mmap',false)?' checked':''} /> No mmap${_h('Adds --no-mmap. Useful for some high-context/local-storage setups.')}</label>`;
       panelHtml += `<label class="hwfit-sf-cb"><input type="checkbox" class="hwfit-sf" data-field="llama_no_warmup"${sv('llama_no_warmup',false)?' checked':''} /> Skip warmup${_h('Adds --no-warmup. Reduces startup memory spikes; llama.cpp defaults to warming up.')}</label>`;
+      panelHtml += `<label class="hwfit-sf-cb"><input type="checkbox" class="hwfit-sf" data-field="llama_router"${sv('llama_router',false)?' checked':''} /> Router mode${_h('Launches llama-server in multi-model router mode using --models-preset /app/data/.odysseus-home/llama-router-presets.ini --models-max 1.')}</label>`;
       panelHtml += `<label class="hwfit-sf-cb hwfit-spec-group"><input type="checkbox" class="hwfit-sf" data-field="llama_speculative_mtp"${sv('llama_speculative_mtp',false)?' checked':''} /> MTP Spec${_h('llama.cpp native MTP speculative decoding: --spec-type draft-mtp. Requires a GGUF with MTP heads.')} <input type="number" class="hwfit-sf hwfit-spec-tokens hwfit-spec-tokens-bare" data-field="llama_spec_tokens" value="${esc(sv('llama_spec_tokens', '3'))}" min="1" max="10" title="--spec-draft-n-max" /></label>`;
       panelHtml += `</div>`;
       // Row 3b: Checkboxes (diffusers)
@@ -3974,7 +3975,8 @@ async function _deleteCachedModel(repo, itemEl, skipConfirm = false, model = nul
         const removed = new Set(deleteChoice.files.map(f => _safeGgufRelPath(f.rel_path)));
         m.gguf_files = m.gguf_files.filter(f => !removed.has(_safeGgufRelPath(f.rel_path)));
       }
-      await _fetchCachedModels(false);
+      _invalidateCachedModelScan(host);
+      await _fetchCachedModels(true);
     } else if (itemEl) {
       itemEl.querySelector('.cookbook-delete-overlay')?.remove();
       itemEl.style.transition = 'opacity 0.24s ease, transform 0.24s ease, max-height 0.28s ease, padding 0.28s ease, margin 0.28s ease';
@@ -4084,13 +4086,16 @@ export async function openServePanelForRepo(repo, fields) {
       localStorage.setItem(SERVE_STATE_KEY, JSON.stringify(_redactServeStateForStorage({ _byRepo: byRepo, _lastUsed: _seeded })));
     } catch {}
   }
+  // Invalidate any stale localStorage scan so opening Launch after a
+  // download always sees the newly downloaded model.
+  _invalidateCachedModelScan();
   // Switch to the Serve tab (its click handler triggers _fetchCachedModels).
   const serveTab = document.querySelector('.cookbook-tab[data-backend="Serve"]');
   if (serveTab && !serveTab.classList.contains('active')) {
     serveTab.click();
   } else {
     // Already on the Serve tab — refresh the list so the card is present.
-    try { await _fetchCachedModels(); } catch {}
+    try { await _fetchCachedModels(true); } catch {}
   }
   // Poll for the model's card to render, then expand it. Cached-model
   // fetch is async and we don't get a direct completion hook from the
@@ -4395,6 +4400,36 @@ async function _fetchCachedModelsImpl(fresh = false, opts = {}) {
 // Share that request per selected server so stale-response protection does not
 // merely discard duplicate SSH work after it has already happened.
 const _cachedModelsInFlight = new Map();
+export function _invalidateCachedModelScan(host = null) {
+  try {
+    if (host == null) {
+      localStorage.removeItem(_CACHED_MODELS_SCAN_KEY);
+      return;
+    }
+    const all = JSON.parse(localStorage.getItem(_CACHED_MODELS_SCAN_KEY) || '{}');
+    const target = String(host || '').trim();
+    let changed = false;
+    for (const sig of Object.keys(all)) {
+      const sigHost = (sig === 'local' || !sig.startsWith('?'))
+        ? ''
+        : (new URLSearchParams(sig.slice(1)).get('host') || '');
+      if (sigHost === target) {
+        delete all[sig];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(_CACHED_MODELS_SCAN_KEY, JSON.stringify(all));
+  } catch {}
+}
+
+export function _refreshCachedModelsAfterDownload(host = '') {
+  _invalidateCachedModelScan(host);
+  const serveGroup = document.querySelector('#cookbook-modal .cookbook-group[data-backend-group="Serve"]');
+  if (serveGroup && !serveGroup.classList.contains('hidden')) {
+    _fetchCachedModels(true);
+  }
+}
+
 export function _fetchCachedModels(fresh = false, opts = {}) {
   const cacheServer = document.getElementById('hwfit-cache-server');
   const key = [

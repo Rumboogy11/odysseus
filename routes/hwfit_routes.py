@@ -152,13 +152,66 @@ def _run_model_probe(host: str, ssh_port: str, cmd: str) -> str:
     return ""
 
 
+def _read_gguf_context_length(gguf_path: str) -> int:
+    """Read `*.context_length` from a GGUF v2/v3 header without loading weights."""
+    try:
+        with open(gguf_path, "rb") as f:
+            head = f.read(131072)
+        idx = head.find(b".context_length")
+        if idx == -1:
+            return 0
+        pos = idx + len(b".context_length")
+        if pos + 8 > len(head):
+            return 0
+        import struct
+        vtype, val = struct.unpack_from("<II", head, pos)
+        if vtype in (4, 5) and val > 0:  # uint32 / int32
+            return int(val)
+        if vtype in (10, 11) and pos + 12 <= len(head):  # uint64 / int64
+            val64 = struct.unpack_from("<Q", head, pos + 4)[0]
+            if val64 > 0:
+                return int(val64)
+    except Exception:
+        return 0
+    return 0
+
+
+def _resolve_local_hf_snapshot(repo_id: str) -> str:
+    """Resolve an `org/repo` ID to a local HF snapshot directory if cached."""
+    if not repo_id or "/" not in repo_id or repo_id.startswith(("/", "~")):
+        return ""
+    folder = f"models--{repo_id.strip().replace('/', '--')}"
+    roots = [
+        os.environ.get("HUGGINGFACE_HUB_CACHE", ""),
+        os.path.join(os.environ.get("HF_HOME", ""), "hub") if os.environ.get("HF_HOME") else "",
+        os.path.expanduser("~/.cache/huggingface/hub"),
+        "/app/.cache/huggingface/hub",
+    ]
+    for root in roots:
+        if not root:
+            continue
+        snap_root = os.path.join(root, folder, "snapshots")
+        if os.path.isdir(snap_root):
+            try:
+                for sd in sorted(os.listdir(snap_root)):
+                    cand = os.path.join(snap_root, sd)
+                    if os.path.isdir(cand):
+                        return cand
+            except OSError:
+                continue
+    return ""
+
+
 def _inspect_model_path(model_path: str, host: str = "", ssh_port: str = "") -> dict:
     """Read lightweight metadata from a local or SSH-visible HF model folder."""
     path = (model_path or "").strip()
     if not path or path.startswith(("http://", "https://")):
         return {}
     if not (path.startswith("/") or path.startswith("~")):
-        return {}
+        if not host:
+            path = _resolve_local_hf_snapshot(path)
+        if not path:
+            return {}
 
     qpath = shlex.quote(path)
     qconfig = shlex.quote(os.path.join(path, "config.json"))
@@ -179,7 +232,17 @@ def _inspect_model_path(model_path: str, host: str = "", ssh_port: str = "") -> 
             if isinstance(value, (int, float)) and value > 0:
                 out["model_ctx_max"] = int(value)
                 break
-    else:
+    elif not host:
+        try:
+            for fn in sorted(os.listdir(path)):
+                if fn.lower().endswith(".gguf") and not fn.startswith("._") and "mmproj" not in fn.lower():
+                    ctx = _read_gguf_context_length(os.path.join(path, fn))
+                    if ctx > 0:
+                        out["model_ctx_max"] = ctx
+                        break
+        except OSError:
+            pass
+    if "model_ctx_max" not in out and not raw_config:
         out["model_probe_error"] = f"config.json not found in model path: {path}"
 
     size_cmd = (

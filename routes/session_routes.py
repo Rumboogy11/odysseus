@@ -809,6 +809,18 @@ def setup_session_routes(
                 db.close()
             result["model"] = model
             result["endpoint_url"] = endpoint_url
+            if endpoint_base_url or endpoint_url:
+                try:
+                    import threading
+                    from src.llama_router import ensure_llama_router_running
+                    threading.Thread(
+                        target=ensure_llama_router_running,
+                        args=(endpoint_base_url or endpoint_url,),
+                        kwargs={"wait_ready": False},
+                        daemon=True,
+                    ).start()
+                except Exception:
+                    pass
         return result
     
     @router.post("/session/{sid}/inject_messages")

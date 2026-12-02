@@ -348,6 +348,7 @@ let _savePresets;
 let _copyText;
 let _persistEnvState;
 let _refreshDependencies;
+let _refreshCachedModelsAfterDownload;
 let _serverByVal;
 let _serverKey;
 let _selectedServer;
@@ -977,9 +978,15 @@ function _updateTask(sessionId, updates) {
 }
 
 function _refreshDepsAfterInstall(task) {
-  if (!task || task.type !== 'download' || !task.payload?._dep) return;
+  if (!task || task.type !== 'download') return;
+  if (task.payload?._dep) {
+    try {
+      _refreshDependencies?.({ host: task.remoteHost || '', port: task.sshPort || '', venv: task.payload?.env_path || '' });
+    } catch {}
+    return;
+  }
   try {
-    _refreshDependencies?.({ host: task.remoteHost || '', port: task.sshPort || '', venv: task.payload?.env_path || '' });
+    _refreshCachedModelsAfterDownload?.(task.remoteHost || '');
   } catch {}
 }
 
@@ -4293,7 +4300,7 @@ async function _pollBackgroundStatus() {
                 : null))));
         if (nextStatus && task.status !== nextStatus) {
           updates.status = nextStatus;
-          if (nextStatus === 'done' && task.payload?._dep) completedDeps.push(task);
+          if (nextStatus === 'done' && task.type === 'download') completedDeps.push(task);
         }
         if (serveReady && !task._serveReady) {
           updates._serveReady = true;
@@ -4486,6 +4493,7 @@ export function initRunning(shared) {
   _copyText = shared._copyText;
   _persistEnvState = shared._persistEnvState;
   _refreshDependencies = shared._refreshDependencies;
+  _refreshCachedModelsAfterDownload = shared._refreshCachedModelsAfterDownload;
   _serverByVal = shared._serverByVal;
   _serverKey = shared._serverKey;
   _selectedServer = shared._selectedServer;

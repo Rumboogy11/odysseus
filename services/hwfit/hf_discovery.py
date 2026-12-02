@@ -178,10 +178,12 @@ def _quant_bytes_per_param(quant):
 
 def _infer_context(repo_id, pipeline_tag):
     text = f"{repo_id or ''} {pipeline_tag or ''}".lower()
-    if any(k in text for k in ("whisper", "asr", "speech-recognition", "tts", "audio", "image", "video", "diffusion")):
+    if any(k in text for k in ("whisper", "asr", "speech-recognition", "tts", "audio", "text-to-image", "image-to-image", "text-to-video", "image-to-video", "diffusion")):
         return 4096
     if any(k in text for k in ("glm-5.2", "deepseek-v4", "minimax-m3")):
         return 1_000_000
+    if any(k in text for k in ("qwen3.8", "qwen3.5")):
+        return 262144
     if any(k in text for k in ("qwen3", "glm", "deepseek", "minimax")):
         return 32768
     return 32768

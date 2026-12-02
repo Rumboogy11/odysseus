@@ -22,9 +22,13 @@
 # Cookbook -> Dependencies (or pip) before serving GPU models.
 services:
   odysseus:
+    build:
+      context: .
+      args:
+        INSTALL_CUDA: "true"
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
     deploy:
       resources:
         reservations:

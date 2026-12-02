@@ -921,9 +921,25 @@ def _append_llama_cpp_linux_accel_build_lines(runner_lines: list[str]) -> None:
     runner_lines.append('      return 1')
     runner_lines.append('    }')
     runner_lines.append('    if _odysseus_has_nvidia_hw; then')
-    runner_lines.append('      for _cudir in ~/.local/lib/python*/site-packages/nvidia/cu13 ~/.local/lib/python*/site-packages/nvidia/cu12 ~/.local/lib/python*/site-packages/nvidia/cuda_nvcc; do')
-    runner_lines.append('        [ -x "$_cudir/bin/nvcc" ] && export CUDA_HOME="$_cudir" && export PATH="$_cudir/bin:$PATH" && break')
-    runner_lines.append('      done')
+    runner_lines.append('      _odysseus_py_user_base="${PYTHONUSERBASE:-$HOME/.local}"')
+    runner_lines.append('      _odysseus_find_pip_nvcc() {')
+    runner_lines.append('        for _cudir in "$_odysseus_py_user_base"/lib/python*/site-packages/nvidia/cu13 "$_odysseus_py_user_base"/lib/python*/site-packages/nvidia/cu12 "$_odysseus_py_user_base"/lib/python*/site-packages/nvidia/cuda_nvcc ~/.local/lib/python*/site-packages/nvidia/cu13 ~/.local/lib/python*/site-packages/nvidia/cu12 ~/.local/lib/python*/site-packages/nvidia/cuda_nvcc; do')
+    runner_lines.append('          if [ -x "$_cudir/bin/nvcc" ]; then')
+    runner_lines.append('            export CUDA_HOME="$_cudir"')
+    runner_lines.append('            export PATH="$_cudir/bin:$PATH"')
+    runner_lines.append('            local _nv_root="${_cudir%/cuda_nvcc}"')
+    runner_lines.append('            export CMAKE_PREFIX_PATH="$_cudir:${_nv_root}/cuda_runtime:${_nv_root}/cublas:${CMAKE_PREFIX_PATH:-}"')
+    runner_lines.append('            export LD_LIBRARY_PATH="${_nv_root}/cuda_runtime/lib:${_nv_root}/cublas/lib:${LD_LIBRARY_PATH:-}"')
+    runner_lines.append('            return 0')
+    runner_lines.append('          fi')
+    runner_lines.append('        done')
+    runner_lines.append('        return 1')
+    runner_lines.append('      }')
+    runner_lines.append('      if ! command -v nvcc >/dev/null 2>&1 && ! _odysseus_find_pip_nvcc; then')
+    runner_lines.append('        echo "[odysseus] NVIDIA GPU detected without nvcc — installing CUDA build toolkit (nvidia-cuda-nvcc-cu12, nvidia-cuda-runtime-cu12, nvidia-cublas-cu12)..."')
+    runner_lines.append('        python3 -m pip install --user --break-system-packages --no-cache-dir nvidia-cuda-nvcc-cu12 nvidia-cuda-runtime-cu12 nvidia-cublas-cu12 2>&1 | tail -8 || true')
+    runner_lines.append('        _odysseus_find_pip_nvcc || true')
+    runner_lines.append('      fi')
     runner_lines.append('    fi')
     # rm -rf build so a prior poisoned CMakeCache.txt (e.g. from a failed CUDA
     # or HIP attempt) doesn't cause the next configure to reuse stale settings.
@@ -974,8 +990,14 @@ def _append_llama_cpp_linux_accel_build_lines(runner_lines: list[str]) -> None:
     runner_lines.append('      echo "Alternative: install a native llama-server on PATH, then relaunch."')
     runner_lines.append('      ODYSSEUS_PREFLIGHT_EXIT=127')
     runner_lines.append('    fi')
-    runner_lines.append('    cd ~/llama.cpp')
+    runner_lines.append('    if [ "${ODYSSEUS_PREFLIGHT_EXIT:-0}" = "0" ] && ! cd ~/llama.cpp 2>/dev/null; then')
+    runner_lines.append('      echo "ERROR: ~/llama.cpp source directory is missing (git clone failed)."')
+    runner_lines.append('      ODYSSEUS_PREFLIGHT_EXIT=127')
+    runner_lines.append('    fi')
+    runner_lines.append('    if [ "${ODYSSEUS_PREFLIGHT_EXIT:-0}" = "0" ]; then')
     runner_lines.append('    _odysseus_has_vulkan() {')
+    runner_lines.append('      command -v glslc >/dev/null 2>&1 || return 1')
+    runner_lines.append('      [ -e /usr/include/vulkan/vulkan.h ] || [ -e /usr/local/include/vulkan/vulkan.h ] || return 1')
     runner_lines.append('      ldconfig -p 2>/dev/null | grep -q \'libvulkan\\.so\' && return 0')
     runner_lines.append('      [ -e /usr/lib/libvulkan.so.1 ] && return 0')
     runner_lines.append('      [ -e /usr/lib/x86_64-linux-gnu/libvulkan.so.1 ] && return 0')
@@ -1036,6 +1058,7 @@ def _append_llama_cpp_linux_accel_build_lines(runner_lines: list[str]) -> None:
     runner_lines.append('      rm -rf build')
     runner_lines.append('      cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$NPROC" --target llama-server && ln -sf ~/llama.cpp/build/bin/llama-server ~/bin/llama-server')
     runner_lines.append('    fi')
+    runner_lines.append('    fi  # end ODYSSEUS_PREFLIGHT_EXIT guard')
     runner_lines.append('  fi  # end _odysseus_have_prebuilt guard')
 
 
@@ -1222,6 +1245,11 @@ def _llama_cpp_rebuild_cmd(update_source: bool = False) -> str:
             'fi && '
         )
     return (
+        'if [ ! -w "$HOME" ] || ! mkdir -p "$HOME/bin" 2>/dev/null; then '
+        'if [ -d "/app/data" ] && [ -w "/app/data" ]; then _odysseus_llama_home="/app/data/.odysseus-home"; '
+        'else _odysseus_llama_home="${XDG_DATA_HOME:-/tmp}/odysseus-home"; fi; '
+        'mkdir -p "$_odysseus_llama_home/bin" 2>/dev/null || true; '
+        'export HOME="$_odysseus_llama_home"; fi && '
         'mkdir -p "$HOME/bin" && '
         f'{update_cmd}'
         'rm -f "$HOME/bin/llama-server" && '

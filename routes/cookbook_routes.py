@@ -1827,6 +1827,20 @@ def setup_cookbook_routes() -> APIRouter:
                 # Jinja2 rejects (do_tojson ensure_ascii). Build it once from
                 # source if missing; keep llama-cpp-python only as a fallback.
                 runner_lines.append('# Ensure a llama.cpp server (prefer native llama-server)')
+                # In Docker, $HOME (/app) is root-owned while /app/data is
+                # writable and persisted. Preserve HF_HOME first, then redirect
+                # HOME to a writable dir so ~/bin, ~/llama.cpp, ~/.config, and
+                # ~/.cache work without Permission denied.
+                runner_lines.append('if [ ! -w "$HOME" ] || ! mkdir -p "$HOME/bin" 2>/dev/null; then')
+                runner_lines.append('  [ -z "${HF_HOME:-}" ] && [ -d "$HOME/.cache/huggingface" ] && export HF_HOME="$HOME/.cache/huggingface"')
+                runner_lines.append('  if [ -d "/app/data" ] && [ -w "/app/data" ]; then')
+                runner_lines.append('    _odysseus_llama_home="/app/data/.odysseus-home"')
+                runner_lines.append('  else')
+                runner_lines.append('    _odysseus_llama_home="${XDG_DATA_HOME:-/tmp}/odysseus-home"')
+                runner_lines.append('  fi')
+                runner_lines.append('  mkdir -p "$_odysseus_llama_home/bin" "$_odysseus_llama_home/.config" "$_odysseus_llama_home/.cache" 2>/dev/null || true')
+                runner_lines.append('  export HOME="$_odysseus_llama_home"')
+                runner_lines.append('fi')
                 # Include the Homebrew bin dirs so a brew-installed llama-server /
                 # ollama is found (otherwise macOS falls back to a slow source build).
                 # /opt/homebrew = Apple Silicon, /usr/local = Intel; harmless on Linux.

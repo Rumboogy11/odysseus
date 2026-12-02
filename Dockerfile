@@ -45,6 +45,9 @@ FROM brotli-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
+    libvulkan-dev \
+    glslc \
+    spirv-headers \
     curl \
     ca-certificates \
     git \
@@ -157,6 +160,20 @@ RUN pip install --no-cache-dir onnxruntime-gpu
 
 
 # Copy app code
+ARG INSTALL_CUDA=false
+RUN if [ "$INSTALL_CUDA" = "true" ] && [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+        curl -fsSL -o /tmp/cuda-keyring.deb https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb \
+        && dpkg -i /tmp/cuda-keyring.deb \
+        && rm -f /tmp/cuda-keyring.deb \
+        && apt-get update \
+        && apt-get install -y --no-install-recommends cuda-nvcc-13-1 cuda-cudart-dev-13-1 libcublas-dev-13-1 cuda-nvml-dev-13-1 \
+        && echo "/usr/local/cuda-13.1/lib64" > /etc/ld.so.conf.d/cuda-13.1.conf \
+        && ldconfig \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+ENV CUDA_HOME="/usr/local/cuda-13.1"
+ENV PATH="/usr/local/cuda-13.1/bin:${PATH}"
+
 COPY . .
 # Require the redistribution notices in the image build context.
 COPY licenses/ ./licenses/

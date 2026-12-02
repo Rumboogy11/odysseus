@@ -2103,6 +2103,9 @@ def _reconcile_selected_route_from_request(
                 endpoint_url = build_chat_url(normalize_base(ep.base_url or ""))
                 headers = build_headers(ep.api_key or "", ep.base_url or "") if ep.api_key else {}
                 resolved_endpoint_id = ep.id
+                if ep.base_url:
+                    from src.llama_router import ensure_llama_router_running
+                    ensure_llama_router_running(ep.base_url, wait_ready=True)
             finally:
                 db.close()
         except Exception as e:
@@ -5255,6 +5258,14 @@ def setup_chat_routes(
             finally:
                 unbind_note_edit_scope(scope_token)
                 _active_streams.pop(session, None)
+                try:
+                    from src.llama_router import unload_llama_router_model
+                    unload_llama_router_model(
+                        getattr(sess, "endpoint_url", "") or "",
+                        getattr(sess, "model", "") or "",
+                    )
+                except Exception:
+                    pass
 
         # Compare panes and explicitly unattended native clients are
         # short-lived, single-shot generations with nobody to resume them.

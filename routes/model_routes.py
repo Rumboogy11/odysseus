@@ -1716,6 +1716,12 @@ def setup_model_routes(model_discovery):
         try:
             if _disable_stale_cookbook_local_endpoints(db):
                 _invalidate_models_cache()
+            try:
+                from src.llama_router import sync_local_gguf_models
+                if sync_local_gguf_models(db):
+                    _invalidate_models_cache()
+            except Exception:
+                pass
             q = db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True)
             if owner and not is_admin:
                 # Regular users see: their own endpoints + null-owner
@@ -2279,6 +2285,12 @@ def setup_model_routes(model_discovery):
         try:
             if _disable_stale_cookbook_local_endpoints(db):
                 _invalidate_models_cache()
+            try:
+                from src.llama_router import sync_local_gguf_models
+                if sync_local_gguf_models(db):
+                    _invalidate_models_cache()
+            except Exception:
+                pass
             rows = db.query(ModelEndpoint).order_by(ModelEndpoint.created_at).all()
             results = []
             upgraded_legacy_pins = False
