@@ -3128,6 +3128,16 @@ def setup_cookbook_routes() -> APIRouter:
                 return {"ok": True, "preserved": len(preserved), "unchanged": True}
             atomic_write_json(str(_cookbook_state_path), storage_state, indent=2)
             try:
+                from src.llama_router import sync_local_gguf_models
+                from core.database import SessionLocal
+                _db = SessionLocal()
+                try:
+                    sync_local_gguf_models(_db)
+                finally:
+                    _db.close()
+            except Exception:
+                pass
+            try:
                 mtime = _cookbook_state_path.stat().st_mtime
                 _state_get_cache.update({
                     "ts": time.monotonic(),

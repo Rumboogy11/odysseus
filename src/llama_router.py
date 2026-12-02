@@ -80,10 +80,81 @@ def _scan_local_gguf_models() -> dict[str, str]:
     return found
 
 
-def _sync_router_presets(gguf_models: dict[str, str]) -> bool:
-    """Keep llama-router-presets.ini in sync with downloaded GGUF models. Returns True if changed."""
+def _load_cookbook_state() -> dict:
+    for sp in (Path("/app/data/cookbook_state.json"), Path("data/cookbook_state.json")):
+        if sp.is_file():
+            try:
+                return json.loads(sp.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+    return {}
+
+
+def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str]:
+    f = fields if isinstance(fields, dict) else {}
+    sec: dict[str, str] = {
+        "model": gguf_path,
+        "n-gpu-layers": str(f.get("ngl") or f.get("llama_ngl") or "99").strip() or "99",
+        "ctx-size": str(f.get("ctx") or "32768").strip() or "32768",
+        "flash-attn": "on" if f.get("flash_attn", True) else "auto",
+    }
+    kv = str(f.get("cache_type") or "").strip()
+    if kv:
+        sec["cache-type-k"] = kv
+        sec["cache-type-v"] = kv
+    split_mode = str(f.get("llama_split_mode") or "").strip()
+    if split_mode in ("none", "layer", "row", "tensor"):
+        sec["split-mode"] = split_mode
+    tensor_split = str(f.get("llama_tensor_split") or "").replace(" ", "")
+    if tensor_split:
+        sec["tensor-split"] = tensor_split
+    main_gpu = str(f.get("llama_main_gpu") or "").strip()
+    if main_gpu.isdigit():
+        sec["main-gpu"] = main_gpu
+    parallel = str(f.get("llama_parallel") or "").strip()
+    if parallel.isdigit():
+        sec["parallel"] = parallel
+    if f.get("llama_no_mmap"):
+        sec["no-mmap"] = "true"
+    if f.get("llama_no_warmup"):
+        sec["no-warmup"] = "true"
+    return sec
+
+
+def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
+    """Keep llama-router-presets.ini in sync with downloaded GGUF models and Cookbook presets.
+
+    Returns (changed, all_model_ids).
+    """
+    state = _load_cookbook_state()
+    by_repo = (state.get("serveState") or {}).get("_byRepo") or {}
+    presets = state.get("presets") or []
+
+    desired_sections: dict[str, dict[str, str]] = {}
+    for repo_id, gguf_path in gguf_models.items():
+        fields = by_repo.get(repo_id) if isinstance(by_repo.get(repo_id), dict) else None
+        desired_sections[repo_id] = _fields_to_ini_section(gguf_path, fields)
+
+    for p in presets:
+        if not isinstance(p, dict):
+            continue
+        fields = p.get("fields")
+        if not isinstance(fields, dict):
+            continue
+        if (fields.get("backend") or "llamacpp") != "llamacpp":
+            continue
+        repo_id = str(p.get("model") or "").strip()
+        if repo_id not in gguf_models:
+            continue
+        label = str(p.get("label") or "").strip()
+        name = str(p.get("name") or "").strip()
+        preset_id = f"{repo_id}:{label}" if label else (name or repo_id)
+        desired_sections[preset_id] = _fields_to_ini_section(gguf_models[repo_id], fields)
+
+    all_ids = sorted(desired_sections.keys())
     if not _PRESETS_FILE.parent.is_dir():
-        return False
+        return False, all_ids
+
     cfg = configparser.ConfigParser()
     cfg.optionxform = str
     if _PRESETS_FILE.is_file():
@@ -91,38 +162,26 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> bool:
             cfg.read(str(_PRESETS_FILE), encoding="utf-8")
         except Exception:
             pass
-    changed = False
-    if "*" not in cfg:
-        cfg["*"] = {"models-max": "1"}
-        changed = True
-    for section in list(cfg.sections()):
-        if section == "*":
-            continue
-        if section not in gguf_models:
-            cfg.remove_section(section)
-            changed = True
-    for repo_id, gguf_path in gguf_models.items():
-        if repo_id not in cfg:
-            cfg[repo_id] = {
-                "model": gguf_path,
-                "n-gpu-layers": "99",
-                "ctx-size": "32768",
-                "flash-attn": "on",
-                "cache-type-k": "q8_0",
-                "cache-type-v": "q8_0",
-                "split-mode": "layer",
-                "tensor-split": "0.76,0.24",
-                "main-gpu": "0",
-                "parallel": "1",
-            }
-            changed = True
+
+    new_cfg = configparser.ConfigParser()
+    new_cfg.optionxform = str
+    new_cfg["*"] = dict(cfg["*"]) if "*" in cfg else {"models-max": "1"}
+    if "models-max" not in new_cfg["*"]:
+        new_cfg["*"]["models-max"] = "1"
+    for sec_name in all_ids:
+        new_cfg[sec_name] = desired_sections[sec_name]
+
+    changed = (
+        list(cfg.sections()) != list(new_cfg.sections())
+        or any(dict(cfg[s]) != dict(new_cfg[s]) for s in new_cfg.sections())
+    )
     if changed:
         try:
             with open(_PRESETS_FILE, "w", encoding="utf-8") as f:
-                cfg.write(f)
+                new_cfg.write(f)
         except OSError as exc:
             logger.warning("Failed to write %s: %s", _PRESETS_FILE, exc)
-            return False
+            return False, all_ids
         if _port_open():
             def _reload():
                 try:
@@ -131,7 +190,7 @@ def _sync_router_presets(gguf_models: dict[str, str]) -> bool:
                 except Exception:
                     pass
             threading.Thread(target=_reload, daemon=True).start()
-    return changed
+    return changed, all_ids
 
 
 def _cookbook_state_ctx(model: str) -> int | None:
@@ -202,14 +261,14 @@ def sync_local_gguf_models(db) -> bool:
 
     Returns True if the database endpoint rows were modified.
     """
-    from src.db import ModelEndpoint
-    from src.time_utils import utcnow_naive
+    from core.database import ModelEndpoint
+    import datetime
+    _now = lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     import uuid
 
     gguf_models = _scan_local_gguf_models()
-    _sync_router_presets(gguf_models)
+    _, desired = _sync_router_presets(gguf_models)
 
-    desired = sorted(gguf_models.keys())
     desired_json = json.dumps(desired)
 
     ep = (
@@ -233,8 +292,8 @@ def sync_local_gguf_models(db) -> bool:
             model_type="llm",
             endpoint_kind="openai",
             supports_tools=True,
-            created_at=utcnow_naive(),
-            updated_at=utcnow_naive(),
+            created_at=_now(),
+            updated_at=_now(),
         )
         db.add(ep)
         db.commit()
@@ -243,7 +302,7 @@ def sync_local_gguf_models(db) -> bool:
     if ep.cached_models != desired_json or ep.pinned_models != desired_json:
         ep.cached_models = desired_json
         ep.pinned_models = desired_json
-        ep.updated_at = utcnow_naive()
+        ep.updated_at = _now()
         db.commit()
         return True
     return False
