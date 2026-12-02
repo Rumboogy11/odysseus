@@ -1490,6 +1490,11 @@ async def _startup_event():
     from src.process_reaper import reap_orphans_at_startup
     _startup_tasks.append(asyncio.create_task(reap_orphans_at_startup()))
 
+    try:
+        from src.llama_router import _ensure_loopback_bridge
+        _ensure_loopback_bridge()
+    except Exception:
+        pass
     logger.info("Application startup complete")
 
 async def _shutdown_event():
