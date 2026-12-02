@@ -364,6 +364,7 @@ def _ensure_loopback_bridge() -> None:
                 try:
                     client, _ = srv.accept()
                     remote = socket.create_connection((_ROUTER_HOST, 8000), timeout=5.0)
+                    remote.settimeout(None)
                     threading.Thread(target=_pipe, args=(client, remote), daemon=True).start()
                     threading.Thread(target=_pipe, args=(remote, client), daemon=True).start()
                 except OSError:
