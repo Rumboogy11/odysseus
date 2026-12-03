@@ -2996,6 +2996,11 @@ def setup_cookbook_routes() -> APIRouter:
     async def get_cookbook_state(request: Request):
         """Load saved cookbook state (tasks, servers, presets, settings)."""
         require_admin(request)
+        try:
+            from src.llama_router import sync_ini_to_cookbook_state
+            sync_ini_to_cookbook_state(state_path=_cookbook_state_path)
+        except Exception:
+            pass
         now = time.monotonic()
         try:
             mtime = _cookbook_state_path.stat().st_mtime if _cookbook_state_path.exists() else 0.0
@@ -3130,6 +3135,14 @@ def setup_cookbook_routes() -> APIRouter:
             if storage_state == on_disk:
                 return {"ok": True, "preserved": len(preserved), "unchanged": True}
             atomic_write_json(str(_cookbook_state_path), storage_state, indent=2)
+            try:
+                from src.llama_router import _scan_local_gguf_models, _sync_router_presets
+                threading.Thread(
+                    target=lambda: _sync_router_presets(_scan_local_gguf_models()),
+                    daemon=True,
+                ).start()
+            except Exception:
+                pass
             try:
                 from src.llama_router import sync_local_gguf_models
                 from core.database import SessionLocal
@@ -3867,6 +3880,11 @@ def setup_cookbook_routes() -> APIRouter:
         event loop. Now the whole body runs in a worker thread via
         asyncio.to_thread so other requests stay responsive."""
         require_admin(request)
+        try:
+            from src.llama_router import sync_ini_to_cookbook_state
+            sync_ini_to_cookbook_state(state_path=_cookbook_state_path)
+        except Exception:
+            pass
         now = time.monotonic()
         cached = _tasks_status_cache.get("value")
         if cached is not None and now - float(_tasks_status_cache.get("ts") or 0) < 2.0:

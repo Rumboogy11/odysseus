@@ -583,6 +583,31 @@ def bind_request_authority(authority):
         _ACTIVE.reset(token)
 
 
+@contextmanager
+def bind_restricted_request_authority(authority):
+    """Bind a policy-restricted copy of the active authority without forcing inherited=True."""
+    if not isinstance(authority, RequestAuthority):
+        raise TypeError("Authority must be server-owned RequestAuthority")
+    parent = _ACTIVE.get()
+    if parent is not None and (
+        authority.request_id != parent.request_id
+        or authority.owner != parent.owner
+        or authority.session_id != parent.session_id
+        or authority.workspace != parent.workspace
+        or authority.grants != parent.grants
+        or not (parent.denied <= authority.denied)
+        or (parent.block_all and not authority.block_all)
+        or (parent.disable_mcp and not authority.disable_mcp)
+        or (parent.inherited and not authority.inherited)
+    ):
+        authority = parent.intersect(authority)
+    token = _ACTIVE.set(authority)
+    try:
+        yield authority
+    finally:
+        _ACTIVE.reset(token)
+
+
 def _request_text(messages):
     for message in reversed(messages or ()):
         metadata = message.get("metadata") or {}

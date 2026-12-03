@@ -144,3 +144,25 @@ async def test_approved_write_without_a_workspace_lands_in_the_agent_workspace(a
     finally:
         if os.path.exists(written):
             os.remove(written)
+
+
+async def test_approved_ungranted_python_runs_under_active_request_authority(tmp_path):
+    from src import tool_execution as execution
+    from src.agent_runtime.authority import bind_request_authority
+    authority = _authority(tmp_path, "get_workspace")
+    code = "print('approved-python-run')"
+    _, exact = _approve(authority, "python", code)
+
+    with bind_request_authority(authority):
+        description, result = await execution.execute_tool_block(
+            ToolBlock("python", code),
+            owner=authority.owner,
+            session_id=authority.session_id,
+            workspace=authority.workspace,
+            exact_approval=exact,
+            security_context=ToolRunSecurityContext(external_untrusted_context_seen=True),
+        )
+
+    assert result.get("failure_kind") != "resource_identity_denied", result
+    assert result.get("exit_code") == 0, result
+    assert "approved-python-run" in str(result.get("output", "")) + str(result.get("stdout", "")) + description

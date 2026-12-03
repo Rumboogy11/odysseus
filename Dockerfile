@@ -64,6 +64,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     dnsutils \
     nmap \
     gosu \
+    bubblewrap \
     libgl1 \
     libglib2.0-0t64 \
     libxcb1 \
@@ -153,20 +154,17 @@ RUN pip install --no-cache-dir --no-deps /tmp/odysseus-wheels/*.whl \
 RUN python /usr/local/bin/check-ca-trust.py --system --python --grpc \
     && python /usr/local/bin/check-brotli.py --node /usr/bin/node
 
-# Install NVIDIA Container Runtime and GPU-enabled ONNX Runtime
-# ONNX Runtime with CUDA support requires the GPU-aware package
-# This will use CUDA Execution Provider if GPU is available via Docker GPU runtime
-RUN pip install --no-cache-dir onnxruntime-gpu
-
-
-# Copy app code
+# Install NVIDIA Container Runtime and GPU-enabled ONNX Runtime only when
+# INSTALL_CUDA=true; otherwise CPU onnxruntime avoids missing libcurand.so.10
+# errors on WSL2 / AMD / CPU-only hosts.
 ARG INSTALL_CUDA=false
 RUN if [ "$INSTALL_CUDA" = "true" ] && [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+        pip install --no-cache-dir onnxruntime-gpu && \
         curl -fsSL -o /tmp/cuda-keyring.deb https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb \
         && dpkg -i /tmp/cuda-keyring.deb \
         && rm -f /tmp/cuda-keyring.deb \
         && apt-get update \
-        && apt-get install -y --no-install-recommends cuda-nvcc-13-1 cuda-cudart-dev-13-1 libcublas-dev-13-1 cuda-nvml-dev-13-1 \
+        && apt-get install -y --no-install-recommends cuda-nvcc-13-1 cuda-cudart-dev-13-1 libcublas-dev-13-1 cuda-nvml-dev-13-1 libcurand-13-1 \
         && echo "/usr/local/cuda-13.1/lib64" > /etc/ld.so.conf.d/cuda-13.1.conf \
         && ldconfig \
         && rm -rf /var/lib/apt/lists/*; \
@@ -181,6 +179,14 @@ COPY THIRD_PARTY_PROVENANCE.json ACKNOWLEDGMENTS.md ./
 
 # Create data directory (mount a volume here for persistence)
 RUN mkdir -p data logs services/cache/search
+
+# Fix source file permissions so the app user can read them.
+# The COPY command preserves file ownership/permissions from the host,
+# which may result in root-owned files that the app user (PUID 1000)
+# cannot read when privileges are dropped.
+# chmod all .py files under /app so the app user can import them.
+RUN find /app -name "*.py" -exec chmod 644 {} \; && \
+    find /app -name "*.py" -exec chmod +x {} \; 2>/dev/null || true
 
 # Entrypoint that drops to PUID/PGID (default 1000:1000) and repairs
 # ownership on the bind-mounted /app/data and /app/logs. Without this,

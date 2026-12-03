@@ -304,24 +304,36 @@ class Mechanism:
     provides: Callable[[ContainmentSpec], frozenset[str]]
 
 
+def _bwrap_proc_args(executable: str) -> tuple[str, ...]:
+    """Return the /proc mount args supported by bwrap on this host/container.
+
+    Prefer a fresh PID-namespaced procfs (`--proc /proc`). When an outer
+    container runtime has an overmount under `/proc` (such as NVIDIA Container
+    Toolkit's `/proc/driver/nvidia/params`), the kernel rejects unprivileged
+    `mount -t proc`; fall back to a read-only bind of the container's `/proc`.
+    """
+    for proc_args in (("--proc", "/proc"), ("--ro-bind", "/proc", "/proc")):
+        try:
+            probe = subprocess.run(
+                [executable, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
+                 *proc_args, "--dev", "/dev", "/bin/true"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=3, check=False,
+            )
+            if probe.returncode == 0:
+                return proc_args
+        except (OSError, subprocess.SubprocessError):
+            return ()
+    return ()
+
+
 def _bwrap_available() -> bool:
     if IS_WINDOWS:
         return False
     executable = shutil.which("bwrap")
     if not executable:
         return False
-    try:
-        # Binary installation says nothing about namespace permissions (notably
-        # under Docker's normal security profile). Only trusted probe code runs.
-        probe = subprocess.run(
-            [executable, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
-             "--proc", "/proc", "--dev", "/dev", "/bin/true"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=3, check=False,
-        )
-        return probe.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return bool(_bwrap_proc_args(executable))
 
 
 def _posix_group_available() -> bool:
@@ -848,6 +860,9 @@ def _bwrap_prefix(spec: ContainmentSpec) -> list[str]:
     executable = shutil.which("bwrap")
     if not executable:
         raise ContainmentUnavailable(spec.required, "bubblewrap")
+    proc_args = _bwrap_proc_args(executable)
+    if not proc_args:
+        raise ContainmentUnavailable(spec.required, "bubblewrap")
     args = [
         os.path.abspath(executable), "--die-with-parent", "--new-session", "--unshare-pid",
         "--tmpfs", "/",
@@ -858,7 +873,7 @@ def _bwrap_prefix(spec: ContainmentSpec) -> list[str]:
         "--symlink", "usr/bin", "/sbin",
         "--dir", "/etc", "--ro-bind", "/etc", "/etc",
         "--dir", "/tmp", "--tmpfs", "/tmp",
-        "--dev", "/dev", "--proc", "/proc",
+        "--dev", "/dev", *proc_args,
     ]
     mounted: tuple[str, ...] = ()
     for flag, paths in (("--ro-bind", spec.readonly_extra), ("--bind", spec.writable_extra)):
