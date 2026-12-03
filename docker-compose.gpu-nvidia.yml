@@ -34,8 +34,8 @@ services:
       - ${APP_DATA_DIR:-./data}/ssh:/app/.ssh:z
       # Cookbook local model cache & llama.cpp home. Stored outside ./data so
       # models, llama.cpp, llama-server, and router presets live in LLAMA_HOME.
-      - ${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}/models:/app/.cache/huggingface:z
-      - ${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}:/app/llama-home:z
+      - ${LLAMA_HOME:-/mnt/Linux/Programs/llama}/models:/app/.cache/huggingface:z
+      - ${LLAMA_HOME:-/mnt/Linux/Programs/llama}:/app/llama-home:z
       # Cookbook-installed Python CLIs/packages (vLLM, llama-cpp-python, etc.)
       # land under /app/.local for the odysseus user. Persist them so a
       # container recreate does not silently remove installed serve engines.
@@ -45,6 +45,7 @@ services:
       # Ollama at http://host.docker.internal:11434.
       - "host.docker.internal:host-gateway"
     environment:
+      - MALLOC_ARENA_MAX=2
       - LLM_HOST=${LLM_HOST:-localhost}
       - LLM_HOSTS=${LLM_HOSTS:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}

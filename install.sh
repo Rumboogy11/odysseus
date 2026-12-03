@@ -67,7 +67,7 @@ else
   printf '\nAPP_PORT=%s\n' "$TARGET_PORT" >> .env
 fi
 
-LLAMA_HOME_DIR="${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}"
+LLAMA_HOME_DIR="${LLAMA_HOME:-/mnt/Linux/Programs/llama}"
 mkdir -p "${LLAMA_HOME_DIR}/models/hub" "${LLAMA_HOME_DIR}/bin" data/local data/ssh data/hwfit logs
 
 INSTALL_OPT_VAL="true"

@@ -30,13 +30,14 @@ services:
       # add the shown public key to each remote server's authorized_keys.
       - ${APP_DATA_DIR:-./data}/ssh:/app/.ssh:z
       # Cookbook local model cache & llama.cpp home.
-      - ${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}/models:/app/.cache/huggingface:z
-      - ${LLAMA_HOME:-/mnt/P3/Programs/Linux/llama}:/app/llama-home:z
+      - ${LLAMA_HOME:-/mnt/Linux/Programs/llama}/models:/app/.cache/huggingface:z
+      - ${LLAMA_HOME:-/mnt/Linux/Programs/llama}:/app/llama-home:z
       # Cookbook-installed Python CLIs/packages (vLLM, llama-cpp-python, etc.)
       # land under /app/.local for the odysseus user. Persist them so a
       # container recreate does not silently remove installed serve engines.
       - ${APP_DATA_DIR:-./data}/local:/app/.local:z
     environment:
+      - MALLOC_ARENA_MAX=2
       - LLM_HOST=${LLM_HOST:-http://127.0.0.1:11434/v1}  # Ollama accessible directly in host network mode
       - LLM_HOSTS=${LLM_HOSTS:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}

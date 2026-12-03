@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 _START_LOCK = threading.Lock()
 _LLAMA_HOME_DIR = Path("/app/llama-home") if Path("/app/llama-home").is_dir() else Path("/app/data/.odysseus-home")
-_HOST_LLAMA_HOME = os.environ.get("LLAMA_HOME_HOST", "/mnt/P3/Programs/Linux/llama").rstrip("/")
+_HOST_LLAMA_HOME = os.environ.get("LLAMA_HOME_HOST", "/mnt/Linux/Programs/llama").rstrip("/")
 _PRESETS_FILE = _LLAMA_HOME_DIR / "llama-router-presets.ini"
 _ROUTER_HOST = "host.docker.internal"
 _ROUTER_URL = "http://127.0.0.1:8000/v1"
@@ -177,18 +177,172 @@ def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str
         if mmproj:
             sec["mmproj"] = _to_host_model_path(mmproj)
             sec["image-max-tokens"] = "1024"
-    if f.get("llama_no_mmap"):
-        sec["no-mmap"] = "true"
+    if f.get("llama_load_mode"):
+        sec["load-mode"] = str(f.get("llama_load_mode")).strip()
+    elif f.get("llama_no_mmap"):
+        sec["load-mode"] = "none"
     if f.get("llama_no_warmup"):
         sec["no-warmup"] = "true"
     return sec
 
 
+def _ini_section_to_fields(sec_name: str, sec: dict[str, str], existing_fields: dict | None = None) -> dict:
+    """Convert a llama-router-presets.ini section back into Cookbook preset fields."""
+    f = dict(existing_fields) if isinstance(existing_fields, dict) else {}
+    f.setdefault("backend", "llamacpp")
+
+    if "n-gpu-layers" in sec:
+        f["ngl"] = sec["n-gpu-layers"]
+    if "ctx-size" in sec:
+        f["ctx"] = sec["ctx-size"]
+    if "flash-attn" in sec:
+        f["flash_attn"] = sec["flash-attn"].strip().lower() in ("on", "true", "1", "yes")
+    if "cache-type-k" in sec:
+        f["cache_type"] = sec["cache-type-k"]
+    elif "cache-type-v" in sec:
+        f["cache_type"] = sec["cache-type-v"]
+    if "n-cpu-moe" in sec:
+        f["n_cpu_moe"] = sec["n-cpu-moe"]
+    if "fit" in sec:
+        f["llama_fit"] = sec["fit"]
+    if "device" in sec:
+        devs = [d.strip().replace("CUDA", "") for d in sec["device"].split(",") if d.strip()]
+        gpus = ",".join(d for d in devs if d.isdigit())
+        if gpus:
+            f["gpus"] = gpus
+    if "split-mode" in sec:
+        f["llama_split_mode"] = sec["split-mode"]
+    if "tensor-split" in sec:
+        f["llama_tensor_split"] = sec["tensor-split"]
+    if "main-gpu" in sec:
+        f["llama_main_gpu"] = sec["main-gpu"]
+    if "parallel" in sec:
+        f["llama_parallel"] = sec["parallel"]
+    if "batch-size" in sec:
+        f["llama_batch_size"] = sec["batch-size"]
+    if "ubatch-size" in sec:
+        f["llama_ubatch_size"] = sec["ubatch-size"]
+    if sec.get("spec-type") == "draft-mtp":
+        f["llama_speculative_mtp"] = True
+        if "spec-draft-n-max" in sec:
+            f["llama_spec_tokens"] = sec["spec-draft-n-max"]
+    if "mmproj" in sec:
+        f["vision"] = True
+    if "load-mode" in sec:
+        lm = sec["load-mode"].strip()
+        f["llama_load_mode"] = lm
+        f["llama_no_mmap"] = (lm == "none")
+    elif "no-mmap" in sec:
+        f["llama_no_mmap"] = sec["no-mmap"].strip().lower() in ("true", "1", "yes")
+    if "no-warmup" in sec:
+        f["llama_no_warmup"] = sec["no-warmup"].strip().lower() in ("true", "1", "yes")
+    return f
+
+
+def _cookbook_state_path_for_sync() -> Path | None:
+    for sp in (Path("/app/data/cookbook_state.json"), Path("data/cookbook_state.json")):
+        if sp.parent.is_dir():
+            return sp
+    return None
+
+
+def sync_ini_to_cookbook_state(state_path: Path | None = None, presets_file: Path | None = None) -> bool:
+    """If llama-router-presets.ini is newer than cookbook_state.json, propagate INI changes to cookbook_state.json.
+
+    Returns True if cookbook_state.json was updated.
+    """
+    p_file = presets_file or _PRESETS_FILE
+    s_path = state_path or _cookbook_state_path_for_sync()
+    if not p_file.is_file() or s_path is None:
+        return False
+
+    try:
+        ini_mtime = p_file.stat().st_mtime
+        state_mtime = s_path.stat().st_mtime if s_path.is_file() else 0.0
+    except OSError:
+        return False
+
+    if ini_mtime <= state_mtime:
+        return False
+
+    cfg = configparser.ConfigParser()
+    cfg.optionxform = str
+    try:
+        cfg.read(str(p_file), encoding="utf-8")
+    except Exception:
+        return False
+
+    try:
+        state = json.loads(s_path.read_text(encoding="utf-8")) if s_path.is_file() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except Exception:
+        state = {}
+
+    presets = state.get("presets")
+    if not isinstance(presets, list):
+        presets = []
+
+    # Index existing presets by their computed preset_id
+    by_id: dict[str, dict] = {}
+    for p in presets:
+        if not isinstance(p, dict):
+            continue
+        repo_id = str(p.get("model") or "").strip()
+        label = str(p.get("label") or "").strip()
+        name = str(p.get("name") or "").strip()
+        pid = f"{repo_id}@{label}" if label else (name or repo_id)
+        if pid:
+            by_id[pid] = p
+
+    updated = False
+    for sec_name in cfg.sections():
+        if sec_name == "*":
+            continue
+        sec_dict = dict(cfg[sec_name])
+        if sec_name in by_id:
+            p = by_id[sec_name]
+            new_fields = _ini_section_to_fields(sec_name, sec_dict, p.get("fields"))
+            if new_fields != p.get("fields"):
+                p["fields"] = new_fields
+                updated = True
+        else:
+            if "@" in sec_name:
+                repo_id, label = sec_name.split("@", 1)
+            else:
+                repo_id, label = sec_name, ""
+            new_preset = {
+                "name": sec_name,
+                "model": repo_id,
+                "label": label,
+                "fields": _ini_section_to_fields(sec_name, sec_dict),
+            }
+            presets.append(new_preset)
+            by_id[sec_name] = new_preset
+            updated = True
+
+    if updated:
+        state["presets"] = presets
+        try:
+            from core.atomic_io import atomic_write_json
+            atomic_write_json(s_path, state)
+        except Exception:
+            try:
+                s_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            except OSError as exc:
+                logger.warning("Failed to write %s: %s", s_path, exc)
+                return False
+    return updated
+
+
 def _sync_router_presets(gguf_models: dict[str, str]) -> tuple[bool, list[str]]:
     """Keep llama-router-presets.ini in sync with downloaded GGUF models and Cookbook presets.
 
+    If llama-router-presets.ini is newer than cookbook_state.json, propagates INI
+    changes to cookbook_state.json first so manual INI edits are not overwritten.
     Returns (changed, all_model_ids).
     """
+    sync_ini_to_cookbook_state()
     state = _load_cookbook_state()
     by_repo = (state.get("serveState") or {}).get("_byRepo") or {}
     presets = state.get("presets") or []

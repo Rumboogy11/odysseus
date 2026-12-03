@@ -325,7 +325,7 @@ docker compose exec odysseus sh -lc 'test -e /dev/kfd && test -d /dev/dri && ls 
 > `cuda-nvml-dev-13-1`) and `libvulkan-dev`/`glslc`/`spirv-headers`, so Cookbook
 > can compile `llama-server` with `-DGGML_CUDA=ON` on first launch. The compiled
 > binary, `llama.cpp` checkout, router presets, and downloaded HuggingFace models
-> are persisted under `LLAMA_HOME` (default `/mnt/P3/Programs/Linux/llama`,
+> are persisted under `LLAMA_HOME` (default `/mnt/Linux/Programs/llama`,
 > mounted to `/app/llama-home` and `/app/.cache/huggingface`).
 > If you are using a prebuilt GHCR image without rebuilding locally, `llama.cpp`
 > will fall back to CPU unless CUDA toolkit packages are present.
