@@ -1,0 +1,31 @@
+# Local overlay: serve Odysseus only through Caddy at
+# https://cachyosyy.tailbfd1ff.ts.net:7443
+#
+# The image entrypoint hardcodes `--host 0.0.0.0`, so it is replaced here to
+# bind Odysseus to loopback; Caddy (host networking) owns every remote
+# connection and terminates TLS.
+services:
+  odysseus:
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        if ! getent passwd 1000 >/dev/null 2>&1; then
+          groupadd -g 1000 odysseus 2>/dev/null || true
+          useradd -u 1000 -g 1000 -M -s /bin/sh -d /app odysseus 2>/dev/null || true
+        fi
+        ODY_USER="$$(getent passwd 1000 | cut -d: -f1)"
+        [ -n "$$ODY_USER" ] || ODY_USER=1000
+        mkdir -p /app/.local /app/data /app/logs
+        chown 1000:1000 /app/.local /app/data /app/logs 2>/dev/null || true
+        export PYTHONPATH="/usr/local/lib/python3.14/site-packages:/app/.local/lib/python3.14/site-packages:$${PYTHONPATH:-}"
+        /usr/sbin/gosu "$$ODY_USER" env HOME=/app PYTHONUSERBASE=/app/.local python /app/setup.py || true
+        exec /usr/sbin/gosu "$$ODY_USER" env HOME=/app PYTHONUSERBASE=/app/.local PATH="/app/.local/bin:$$PATH" uvicorn app:app --host 127.0.0.1 --port 7000 \
+          --proxy-headers --forwarded-allow-ips=127.0.0.1
+    environment:
+      # Host networking: bundled services are published on loopback ports,
+      # not reachable by their Compose service names.
+      - SEARXNG_INSTANCE=http://127.0.0.1:8080
+      - CHROMADB_HOST=127.0.0.1
+      - CHROMADB_PORT=8100
+      - ODYSSEUS_CONTAINER_NETWORK_MODE=host
