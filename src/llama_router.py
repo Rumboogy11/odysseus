@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 _START_LOCK = threading.Lock()
 _LLAMA_HOME_DIR = Path("/app/llama-home") if Path("/app/llama-home").is_dir() else Path("/app/data/.odysseus-home")
-_HOST_LLAMA_HOME = os.environ.get("LLAMA_HOME_HOST", "/mnt/Linux/Programs/llama").rstrip("/")
+_HOST_LLAMA_HOME = os.environ.get("LLAMA_HOME_HOST", "/mnt/P5/Programs/Linux/llama").rstrip("/")
 _PRESETS_FILE = _LLAMA_HOME_DIR / "llama-router-presets.ini"
 _ROUTER_HOST = "host.docker.internal"
 _ROUTER_URL = "http://127.0.0.1:8000/v1"
