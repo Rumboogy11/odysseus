@@ -63,13 +63,18 @@ def _parse_msg_content(raw):
 
 
 def _seeded_thinking_mode(endpoint_url: str, model: str) -> str:
-    """Starting thinking mode for a new chat: the model's saved setting, else "off"."""
+    """Starting thinking mode for a new chat.
+
+    Defaults to "on" for models that expose the toggle. A saved per-model
+    setting still wins, so an explicit "off" is honored. Models without the
+    toggle always start off, matching the UI which hides the control.
+    """
     try:
         from src.model_profiles import supports_user_thinking_toggle
         if not supports_user_thinking_toggle(model):
             return "off"
         from src.model_customization import seed_thinking_mode
-        return seed_thinking_mode(endpoint_url, model) or "off"
+        return seed_thinking_mode(endpoint_url, model) or "on"
     except Exception:
         logger.warning("Could not read model customizations for a new chat", exc_info=True)
         return "off"

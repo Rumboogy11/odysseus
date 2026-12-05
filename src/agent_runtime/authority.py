@@ -18,7 +18,7 @@ from src.agent_runtime.resources import (
     BrowserSessionResource, BrowserPageResource,
     backend_from_dict, intersect_roots, seal_owned_scopes,
 )
-from src.tool_policy import ToolPolicy, build_effective_tool_policy
+from src.tool_policy import WEB_TOOL_NAMES, ToolPolicy, build_effective_tool_policy
 from src.turn_contract import (
     FAMILY_TOOLS, canonical_tool, requested_capabilities,
     RequiredReadOperation, required_read_operation_for_request, selected_tools_for_request,
@@ -496,7 +496,8 @@ def _trusted_local_mcp_request_tools(request_text: str, intent: SemanticIntent) 
 
 def create_request_authority(request_text, *, owner=None, session_id=None, workspace=None,
                              history=(), policy=None, active_document=False,
-                             image_attachment=False, capabilities=None, client_runtime_context=None):
+                             image_attachment=False, capabilities=None,
+                             client_runtime_context=None, web_enabled=False):
     """Deterministic server policy over semantic facts, never schema inventory."""
     if not isinstance(request_text, str):
         raise TypeError("Authority requires trusted request text")
@@ -516,6 +517,13 @@ def create_request_authority(request_text, *, owner=None, session_id=None, works
         tools = {canonical_tool(operation.tool)}
     else:
         operation = None
+    if web_enabled:
+        # The visible per-turn web toggle is an explicit user grant. Lexical
+        # intent classification cannot see it, so without this the schema is
+        # offered but every call is denied by request authority (the toggle
+        # would only appear to work for messages that happen to mention the
+        # web). Policy restrictions still apply afterwards.
+        tools.update(WEB_TOOL_NAMES)
     tools.update(_trusted_local_mcp_request_tools(request_text, intent))
     grants = []
     for name in sorted(tools | {"ask_user", "update_plan"}):

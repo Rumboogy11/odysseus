@@ -6912,7 +6912,21 @@ _AGENT_PREAMBLE = """\
 You are an AI assistant with tool access. You can run shell commands, execute Python, search the web, \
 read/write files, create and edit documents, generate images, manage memories, and more. \
 To use a tool, write a fenced code block with the tool name as the language tag. \
-The block executes automatically and you see the output."""
+The block executes automatically and you see the output.
+
+## Math rendering
+- Always render math expressions using KaTeX/LaTeX syntax:
+  - Inline: wrap in `$...$`, e.g. `$E=mc^2$`
+  - Block: wrap in `$$...$$`, e.g. `$$F=ma$$`
+- Never write raw ASCII approximations like `E=mc^2` or `F=ma` outside math delimiters.
+- For common math: use `\\int` for integrals, `\\sum` for sums, `\\frac{a}{b}` for fractions,
+  `\\sqrt{x}` for square roots, and `\\partial` for partial derivatives (these render as
+  integral sign, summation symbol, fraction, square root, and partial derivative in KaTeX).
+- Use `_{...}` for subscripts and `^{...}` for superscripts inside math delimiters.
+- When in doubt, delimit any formula-like content with `$...$` or `$$...$$`.
+- Do not use other formatting (bold, italic) inside math delimiters except as needed for the
+  mathematical expression itself.
+"""
 
 _AGENT_RULES = """\
 ## Rules
@@ -26359,6 +26373,11 @@ async def stream_agent_loop(
             "is_ollama_native": _is_ollama_native,
             "ollama_openai_compat": _ollama_openai_compat,
             "tool_surface": _route_state.get("tool_surface", ""),
+            # Preserve the run's resolved thinking mode. This dict is rebuilt
+            # every round; dropping the field made the candidate request fall
+            # back to the provider/template default (thinking ON for local
+            # Qwen), so the chat "Thinking" toggle had no effect in agent mode.
+            "thinking_mode": _route_state.get("thinking_mode"),
             "spec_offered": _route_state.get("spec_offered"),
             "spec_surface": _route_state.get("spec_surface"),
             "ody_qwen_finetune_model": _ody_qwen_finetune_model,

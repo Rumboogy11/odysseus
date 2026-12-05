@@ -89,6 +89,27 @@ def test_unknown_intent_has_no_generic_execution_floor():
     assert {g.tool for g in grant.grants} == {"ask_user", "update_plan"}
 
 
+def test_web_toggle_grants_web_without_lexical_web_intent():
+    """An explicit per-turn web toggle authorizes web tools on its own.
+
+    The toggle must not merely expose schemas: without a matching lexical cue
+    request authority would deny the call even though the user enabled web.
+    """
+    grant = create_request_authority("Please solve this", web_enabled=True)
+    assert grant.permits(ExactOperation.normalize("web_search", '{"query":"laplace transform"}'))
+    assert grant.permits(ExactOperation.normalize("web_fetch", '{"url":"https://example.test"}'))
+    assert not grant.permits(ExactOperation.normalize("bash", "pwd"))
+    assert not grant.permits(ExactOperation.normalize("python", "print(1)"))
+
+
+def test_web_toggle_cannot_override_policy_denial():
+    grant = create_request_authority(
+        "Please solve this", web_enabled=True,
+        policy=ToolPolicy(frozenset({"web_search"})),
+    )
+    assert not grant.permits(ExactOperation.normalize("web_search", '{"query":"x"}'))
+
+
 @pytest.mark.parametrize("metadata", [
     {"tool_events": [{"tool": "bash", "output": "pwd", "exit_code": 0}]},
     {"tool_events": [{"tool": "python", "output": "ready", "exit_code": 0}]},

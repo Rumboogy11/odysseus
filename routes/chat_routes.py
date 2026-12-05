@@ -3730,6 +3730,9 @@ def setup_chat_routes(
                 capabilities=(({"photo_editor"} if _photo_editor_active else set()) | ({'search_browser'} if (
                     _explicit_browser_intent or _external_discovery_intent
                 ) else set())),
+                # The per-turn web toggle is an explicit grant even when the
+                # message text has no search cue (e.g. "review this topic").
+                web_enabled=_search_enabled,
             )
             if exact_tool_approval is not None:
                 from src.agent_runtime.authority import RequestAuthority

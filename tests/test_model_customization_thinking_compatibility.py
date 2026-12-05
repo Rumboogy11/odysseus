@@ -3,7 +3,7 @@
 Verifies:
 - Supported vs unsupported thinking models (supports_user_thinking_toggle contract).
 - Model with configured thinking default (seeds new chat if supported, ignored if unsupported).
-- Model without configured thinking default (defaults to off).
+- Model without configured thinking default (defaults to on when supported).
 - Session-level override retains precedence where supported and is clamped to off where unsupported.
 - Session creation and reload persistence.
 - Switching between models clears stale thinking mode when target model does not support it.
@@ -112,13 +112,13 @@ def test_session_creation_does_not_seed_thinking_on_for_unsupported_model(env):
     assert reloaded.thinking_mode == "off"
 
 
-def test_session_creation_without_configured_default_starts_off(env):
+def test_session_creation_without_configured_default_starts_on(env):
     session = env.manager.create_session("s-default", "Chat", GROQ_CHAT, THINKER_MODEL)
-    assert session.thinking_mode == "off"
+    assert session.thinking_mode == "on"
 
     with env.factory() as s:
         db_sess = s.get(database.Session, "s-default")
-        assert db_sess.thinking_mode == "off"
+        assert db_sess.thinking_mode == "on"
 
 
 def test_session_level_override_on_supported_model(env):
