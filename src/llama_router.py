@@ -183,6 +183,9 @@ def _fields_to_ini_section(gguf_path: str, fields: dict | None) -> dict[str, str
         sec["load-mode"] = "none"
     if f.get("llama_no_warmup"):
         sec["no-warmup"] = "true"
+    reasoning = str(f.get("llama_reasoning") or "").strip().lower()
+    if reasoning in ("on", "off", "auto"):
+        sec["reasoning"] = reasoning
     return sec
 
 
@@ -236,6 +239,10 @@ def _ini_section_to_fields(sec_name: str, sec: dict[str, str], existing_fields: 
         f["llama_no_mmap"] = sec["no-mmap"].strip().lower() in ("true", "1", "yes")
     if "no-warmup" in sec:
         f["llama_no_warmup"] = sec["no-warmup"].strip().lower() in ("true", "1", "yes")
+    if "reasoning" in sec:
+        reasoning = sec["reasoning"].strip().lower()
+        if reasoning in ("on", "off", "auto"):
+            f["llama_reasoning"] = reasoning
     return f
 
 

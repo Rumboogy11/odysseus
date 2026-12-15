@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import secrets
 import threading
@@ -50,6 +51,7 @@ def _normalized_workspace(workspace: Any) -> str:
 
 
 _MAX_APPROVAL_SELECTED_TOOLS = 512
+logger = logging.getLogger(__name__)
 _MAX_APPROVAL_TOOL_NAME_CHARS = 512
 _MAX_APPROVAL_CONTINUATION_QUERY_CHARS = 4000
 
@@ -454,8 +456,8 @@ class ToolApprovalStore:
                     document_id = owned_operation.document_id
                     document_version = owned_operation.document_version
                     document_digest = owned_operation.document_digest
-        except (ValueError, TypeError, OSError, RuntimeError, AttributeError):
-            pass  # Unresolved proposals are never reconstructed at execution.
+        except (ValueError, TypeError, OSError, RuntimeError, AttributeError) as error:
+            logger.warning("Failed to seal approval resource identity for %s: %s", tool_name, error)  # Unresolved proposals are never reconstructed at execution.
         if tool_name in NATIVE_FILESYSTEM_TOOLS and backend_operation is not None and isinstance(backend_operation.resource, NativeBackendResource):
             try:
                 roots = request_authority.resource_roots if request_authority is not None else ()
